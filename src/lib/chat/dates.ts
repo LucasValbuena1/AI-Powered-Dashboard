@@ -1,4 +1,4 @@
-import { addDays, WEEKDAYS, weekdayOf } from "./format";
+import { addDays, isWeekend, WEEKDAYS, weekdayOf } from "./format";
 import { FIRST_DAY, series, TODAY } from "./tools";
 
 /**
@@ -12,13 +12,14 @@ export type Parsed = {
   time?: { from: string; to?: string }; // hora puntual, o franja si trae "to"
   shift: number; // "el día anterior" = -1, "el día siguiente" = 1
   full: boolean; // "todo el periodo"
+  weekend: boolean; // "finde", "fin de semana": solo sábados y domingos
   notes: string[];
 };
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const DOW = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
 const NUMBERS = ["cero", "un", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince"];
-export const DATE_WORDS = [...MONTHS, ...DOW, "domingos", "sabados", "anteayer", "antier", "semana", "anterior", "siguiente", "pasado", "pasada", "previo", "horas", "dias", "ultimo", "primer", "manana", "tarde", "noche", "madrugada", "mediodia", "medianoche"];
+export const DATE_WORDS = [...MONTHS, ...DOW, "domingos", "sabados", "finde", "findes", "fines", "anteayer", "antier", "semana", "anterior", "siguiente", "pasado", "pasada", "previo", "horas", "dias", "ultimo", "primer", "manana", "tarde", "noche", "madrugada", "mediodia", "medianoche"];
 
 export function normalize(raw: string) {
   return raw
@@ -62,7 +63,7 @@ export function parseDates(normalized: string): Parsed {
   const notes: string[] = [];
   const tokens: string[][] = [];
   const token = (options: string[]) => ` @${tokens.push(options) - 1} `;
-  const out: Parsed = { text: "", days: [], shift: 0, full: false, notes };
+  const out: Parsed = { text: "", days: [], shift: 0, full: false, weekend: false, notes };
   let s = ` ${normalized} `;
   const sub = (re: RegExp, fn: (...g: string[]) => string) => {
     s = s.replace(re, (m, ...g) => fn(m, ...(g as string[])));
@@ -107,7 +108,12 @@ export function parseDates(normalized: string): Parsed {
   sub(/\b(la )?semana (pasada|anterior)\b/g, () => range(addDays(TODAY, -9), addDays(TODAY, -3)));
   sub(/\besta semana\b/g, () => range(addDays(TODAY, -2), TODAY));
   sub(/\bprimera semana\b/g, () => range(FIRST_DAY, addDays(FIRST_DAY, 6)));
-  sub(/\b(el |este |del )?(ultimo )?fin de semana( pasado)?\b/g, () => range("2026-02-07", "2026-02-08"));
+  // Sin más detalle son todos los fines de semana del periodo; "este", "último" o "pasado" es el más reciente.
+  sub(/\b(?:(el|este|del|los) )?(ultimo )?(?:fin(?:es)? de semana|findes?)( pasado)?\b/g, (_, art, last, past) => {
+    out.weekend = true;
+    if (last || past || art === "este") return range("2026-02-07", "2026-02-08");
+    return " rangox ";
+  });
   sub(/\bultimos (\d{1,2}) dias\b/g, (_, n) => range(addDays(TODAY, 1 - Number(n)), TODAY));
   sub(/\bprimeros (\d{1,2}) dias\b/g, (_, n) => range(FIRST_DAY, addDays(FIRST_DAY, Number(n) - 1)));
 
@@ -139,6 +145,9 @@ export function parseDates(normalized: string): Parsed {
   });
   sub(/\bdesde(?: el)?\s+@(\d+)/g, (_, a) => range(tokens[Number(a)].at(-1)!, TODAY));
   sub(/@(\d+)/g, (_, i) => (out.days.push(tokens[Number(i)]), " fechax "));
+  // "el sábado del finde" ya es un día del fin de semana: basta con la fecha.
+  if (out.weekend && /fechax\s+rangox/.test(s) && out.days.flat().every(isWeekend)) out.weekend = false;
+  if (out.weekend && !out.dayRange && !out.days.length) out.dayRange = { from: FIRST_DAY, to: "2026-02-08" };
   s = s.replace(/\s+/g, " ");
 
   // ---- horas ----

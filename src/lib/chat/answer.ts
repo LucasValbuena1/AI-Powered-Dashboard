@@ -1,5 +1,5 @@
 import type { ChatRequest, ChatResponse } from "@/lib/types";
-import { resolve } from "./engine";
+import { enforceFilters, parseMessage, resolve, unappliedFilters } from "./engine";
 import { chooseWithLlm } from "./llm";
 import { runTool, type ToolName } from "./tools";
 
@@ -23,13 +23,18 @@ export async function answerChat(req: ChatRequest): Promise<ChatResponse> {
   const r = resolve(req);
   if (r.kind === "text") return { answer: r.answer, engine: "local", tool: null, args: {}, explanation: r.explanation, suggestions: STARTERS };
 
+  const asked = parseMessage(req.message);
+  const withNotes = (notes: string[]) => (notes.length ? `Nota: ${notes.join(" ")}` : "");
   if (r.kind === "tool") {
+    // Si ya hay una nota sobre el fin de semana, no se repite el aviso.
+    if (r.notes.some((n) => n.startsWith("No pu"))) asked.weekend = false;
+    const missing = unappliedFilters(r.tool, r.args, asked);
     const main = runTool(r.tool, r.args);
     if (main) {
       const alt = r.altArgs ? runTool(r.tool, r.altArgs) : null;
       const body = alt ? `${alt.result.answer}\n${main.result.answer}` : r.prefix ? main.result.answer.replace(" Los datos no indican la causa.", "") : main.result.answer;
       return {
-        answer: [r.prefix, body, r.notes.length ? `Nota: ${r.notes.join(" ")}` : ""].filter(Boolean).join("\n"),
+        answer: [r.prefix, body, withNotes([...r.notes, ...missing])].filter(Boolean).join("\n"),
         engine: "local",
         tool: r.tool,
         args: alt ? { ...main.args, tambien: alt.args } : main.args,
@@ -41,9 +46,10 @@ export async function answerChat(req: ChatRequest): Promise<ChatResponse> {
   }
 
   const choice = await chooseWithLlm(req);
-  const run = choice && runTool(choice.tool, choice.args);
-  if (choice && run)
-    return { answer: run.result.answer, engine: "llm", tool: choice.tool, args: run.args, explanation: `Un LLM eligió la función; las cifras salen del cálculo. ${run.result.explanation}`, range: run.result.range, suggestions: NEXT[choice.tool] };
+  const enforced = choice && enforceFilters(choice.tool, choice.args, asked);
+  const run = choice && enforced && runTool(choice.tool, enforced.args);
+  if (choice && enforced && run)
+    return { answer: [run.result.answer, withNotes([...enforced.notes, ...unappliedFilters(choice.tool, run.args, asked)])].filter(Boolean).join("\n"), engine: "llm", tool: choice.tool, args: run.args, explanation: `Un LLM eligió la función; las cifras salen del cálculo. ${run.result.explanation}`, range: run.result.range, suggestions: NEXT[choice.tool] };
 
   return {
     answer: "No entendí la pregunta o está fuera de lo que cubren estos datos. Puedo ayudarte con valores, promedios, incidentes, comparaciones entre días, pronóstico y calidad de datos de tiendas visibles. Prueba con una de estas:",

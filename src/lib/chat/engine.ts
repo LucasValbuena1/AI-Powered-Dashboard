@@ -1,5 +1,5 @@
 import type { ChatRequest } from "@/lib/types";
-import { addDays, fmtDate, fmtRange, fmtTime } from "./format";
+import { addDays, fmtDate, fmtRange, fmtTime, isWeekend } from "./format";
 import { DATE_WORDS, normalize, parseDates, type Parsed } from "./dates";
 import { days, FULL_RANGE, isToolName, schemas, series, TODAY, type ToolName } from "./tools";
 
@@ -172,13 +172,63 @@ type Slots = { range: { from: string; to: string } | null; at: string | null; da
 
 /** Combina fecha y hora en un rango o instante. `day` es la fecha elegida de una mención. */
 function buildSlots(p: Parsed, day: string | null): Slots {
-  const daily = p.time?.to ? { dailyFrom: p.time.from, dailyTo: p.time.to } : null;
+  // "el finde a las 4 pm": ese mismo minuto en cada día.
+  const daily = p.time && (p.time.to || p.weekend) ? { dailyFrom: p.time.from, dailyTo: p.time.to ?? p.time.from } : null;
   if (day) {
     if (p.time?.to) return { range: { from: `${day}T${p.time.from}`, to: `${day}T${p.time.to}` }, at: null, daily: null };
     return { range: wholeDay(day), at: p.time ? `${day}T${p.time.from}` : null, daily: null };
   }
   if (p.dayRange) return { range: { from: `${p.dayRange.from}T00:00`, to: `${p.dayRange.to}T23:59` }, at: null, daily };
   return { range: null, at: null, daily };
+}
+
+/**
+ * Un día dentro del fin de semana ("el sábado del finde") ya cumple el filtro. Si se mezcla con otro día,
+ * ninguna función cubre ambos: se usa el fin de semana y se avisa.
+ */
+function settleWeekend(p: Parsed): string[] {
+  if (!p.weekend || !p.days.length) return [];
+  if (p.days.flat().every(isWeekend)) p.weekend = false;
+  else {
+    p.days = [];
+    p.dayRange ??= { from: days[0].date, to: "2026-02-08" };
+    return ["No pude combinar el fin de semana con otras fechas; usé solo el fin de semana."];
+  }
+  return [];
+}
+
+export const parseMessage = (message: string) => parseDates(fixTypos(normalize(message)));
+
+/** El LLM puede omitir un filtro que el usuario sí escribió: las fechas leídas del mensaje mandan sobre las suyas. */
+export function enforceFilters(tool: ToolName, args: Args, p: Parsed): { args: Args; notes: string[] } {
+  const shape = schemas[tool].shape as Record<string, unknown>;
+  const notes = tool === "compare_days" ? [] : settleWeekend(p);
+  const out = { ...args };
+  const single = p.days.length === 1 && p.days[0].length === 1 ? p.days[0][0] : null;
+  const slots = buildSlots(p, single);
+  if ("from" in shape && slots.range) Object.assign(out, slots.range);
+  if ("at" in shape && slots.at) out.at = slots.at;
+  if ("dailyFrom" in shape && slots.daily) Object.assign(out, slots.daily);
+  if ("weekend" in shape) {
+    delete out.weekend;
+    if (p.weekend) out.weekend = true;
+  }
+  return { args: out, notes };
+}
+
+const WITHOUT_DATES: ToolName[] = ["get_data_quality", "get_model_info", "explain_metric"];
+
+/** Filtros que el usuario pidió y que la función elegida no aplicó. Se dicen siempre en la respuesta. */
+export function unappliedFilters(tool: ToolName, args: Args, p: Parsed): string[] {
+  const out: string[] = [];
+  const text = JSON.stringify(args);
+  const used = [args.at, args.a, args.b].filter((d): d is string => typeof d === "string");
+  const dates = p.dayRange ? [p.dayRange.from, p.dayRange.to] : p.days.map((d) => d.at(-1)!);
+  if (p.weekend) {
+    if (args.weekend !== true && !(used.length && used.every(isWeekend))) out.push("el filtro de fin de semana");
+  } else if (dates.length && (WITHOUT_DATES.includes(tool) || (tool === "get_forecast" && !used.length && dates.some((d) => d !== TODAY)))) out.push("el filtro de fecha");
+  if (p.time && !WITHOUT_DATES.includes(tool) && !(text.includes(p.time.from) && text.includes(p.time.to ?? p.time.from))) out.push("el filtro de hora");
+  return out.length ? [`No pude aplicar ${out.join(" ni ")} que pediste: esta respuesta no lo tiene en cuenta.`] : [];
 }
 
 const has = (text: string, re: RegExp) => re.test(text);
@@ -223,10 +273,10 @@ function signal(text: string, p: Parsed): ToolName | null {
 /** Ajustes según lo que la frase trae: hora puntual, franja, estadístico o comparación. */
 function refine(tool: ToolName, text: string, p: Parsed): ToolName {
   const stat = statOf(text.replace(/\bcuantas\b/, ""));
-  if (tool === "get_value_at" && (!p.time || p.time.to)) return "get_stats";
+  if (tool === "get_value_at" && (!p.time || p.time.to || p.weekend)) return "get_stats";
   if (tool === "get_stats" && p.time && !p.time.to && !stat) return "get_value_at";
   // "¿cómo estuvo el 10 a las 4 pm?" pide un minuto; "la peor caída" pide un incidente, no un día.
-  if (tool === "get_summary" && p.time && !p.time.to) return "get_value_at";
+  if (tool === "get_summary" && p.time && !p.time.to) return p.weekend ? "get_stats" : "get_value_at";
   if (tool === "get_summary" && has(text, /\b(peor|mayor) (caida|incidente|anomalia)\b/)) return "explain_incident";
   if (tool === "get_summary" && stat && !has(text, /\b(dias?|disponibilidad|indice|resumen)\b/)) return "get_stats";
   if (tool === "explain_metric" && !has(text, DEFINITION) && has(text, /\b(incidentes?|caidas?|anomalias?)\b/)) return "list_incidents";
@@ -238,6 +288,7 @@ function refine(tool: ToolName, text: string, p: Parsed): ToolName {
 function buildArgs(tool: ToolName, text: string, slots: Slots, inherited: Args, notes: string[], context: ReturnType<typeof contextRange>, p: Parsed): Args {
   const keep = (inheritedRange(inherited) ?? {}) as Args;
   let range: Args = slots.range ?? keep;
+  if (slots.range ? p.weekend : inherited.weekend) range = { ...range, weekend: true };
   if (!range.from && context && !p.full) {
     range = context;
     notes.push("Usé el rango del filtro activo.");
@@ -271,7 +322,8 @@ function buildArgs(tool: ToolName, text: string, slots: Slots, inherited: Args, 
     case "get_hourly_pattern":
       return { ...range };
     case "get_forecast": {
-      if (!p.time || p.time.to) return {};
+      if (!p.time) return {};
+      if (p.time.to) return { dailyFrom: p.time.from, dailyTo: p.time.to };
       const day = slots.range?.from.slice(0, 10) ?? TODAY;
       return { at: `${day}T${p.time.from}` };
     }
@@ -359,6 +411,15 @@ export function resolve(req: ChatRequest): Resolution {
   if (p.days.flat().includes(TODAY)) notes.push("Los datos son históricos: \"hoy\" es el 11 de febrero de 2026, con lecturas hasta las 15:00.");
 
   if (tool === "compare_days") {
+    if (p.weekend && p.days.length === 1) {
+      const other = p.days[0].at(-1)!;
+      notes.push("No puedo comparar el fin de semana como grupo; usé solo el domingo 8 de febrero.");
+      return { kind: "tool", tool, args: { a: "2026-02-08", b: other }, notes, confidence };
+    }
+    if (p.weekend && !p.days.length) {
+      notes.push("No puedo comparar el fin de semana como grupo; comparé su sábado con su domingo.");
+      return { kind: "tool", tool, args: { a: "2026-02-07", b: "2026-02-08" }, notes, confidence };
+    }
     let picked = p.dayRange ? [p.dayRange.from, p.dayRange.to] : p.days.map((d) => d.at(-1)!);
     if (picked.length === 1) picked = p.days[0].length > 1 ? p.days[0] : [addDays(picked[0], -1), picked[0]];
     else if (p.days.some((d) => d.length > 1)) notes.push("Ese día de la semana aparece dos veces en los datos; usé el más reciente.");
@@ -369,6 +430,7 @@ export function resolve(req: ChatRequest): Resolution {
     return { kind: "tool", tool, args: { a: picked[0], b: picked[1] }, notes, confidence };
   }
 
+  notes.push(...settleWeekend(p));
   const make = (day: string | null) => {
     const own: string[] = [];
     const args = buildArgs(tool, p.text, buildSlots(p, day), inherited, own, context, p);

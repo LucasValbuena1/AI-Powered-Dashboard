@@ -78,8 +78,8 @@ Muestro los dos números: 6,97 % con ese día y 3,82 % sin él. Ningún modelo q
 **7. ¿Hay fuga de información en la validación?**
 Los modelos solo entrenan con días anteriores. Hay una fuga leve y declarada: lo esperado, que uso para limpiar incidentes, se calcula con todos los días. Además elegí el modelo y calculé la banda con los mismos 7 días, así que el error real podría ser algo mayor.
 
-**8. ¿Qué error encontraste y cómo lo arreglaste?**
-El pronóstico tenía una caída falsa a las 16:40. El 10 de febrero a esa hora el índice era 0,851, apenas sobre el umbral de 0,85, así que ese minuto no se limpiaba y se copiaba a hoy. Extendí la limpieza hasta recuperar 95 % y agregué un control que falla si vuelve a pasar.
+**8. ¿Qué error hubo y cómo se arregló?**
+Lo detectó Claude al revisar la web. El pronóstico tenía una caída falsa a las 16:40. El 10 de febrero a esa hora el índice era 0,851, apenas sobre el umbral de 0,85, así que ese minuto no se limpiaba y se copiaba a hoy. Se extendió la limpieza hasta recuperar 95 % y se agregó un control que falla si vuelve a pasar.
 
 **9. ¿Qué tan bueno es el chat?**
 Con 80 preguntas nuevas acertó 59, un 74 %. Después corregí y ahora pasan todas, pero eso ya no mide preguntas nuevas. En la revisión final aún fallaron dos de cinco, que también corregí.
@@ -91,4 +91,4 @@ El chat no redacta cifras: solo ejecuta funciones con argumentos validados. Si s
 Ingesta continua a una base de series de tiempo, cálculo de lo esperado cada noche y alertas sobre la regla. También agregaría límite de peticiones y autenticación al chat, que hoy no tiene.
 
 **12. ¿Cuánto hizo la IA y cuánto tú?**
-La IA escribió la mayor parte del código. Yo definí el alcance, el contrato de datos y las reglas, y revisé el resultado; ahí encontré el pico falso y el resumen que minimizaba el incidente. Usé técnicas de mi curso para poder explicar cada una.
+La IA escribió la mayor parte del código. Yo definí el alcance, el contrato de datos y las reglas. El pico falso del pronóstico y el resumen que minimizaba el incidente los detectó Claude al revisar la web, no yo; yo pedí corregirlos. Usé técnicas de mi curso para poder explicar cada una.

@@ -13,7 +13,7 @@ const A: Row[] = [
   ["¿Cuál fue el punto más alto del mes?", "get_stats", "maximo"],
   ["necesito saber cuántas tiendas había el 7 de febrero a mediodía", "get_value_at", "2026-02-07T12:00"],
   ["a las 9 y cuarto de la mañana del 2 de febrero cuantas habia", "get_value_at", "2026-02-02T09:15"],
-  ["¿Cómo nos fue el fin de semana?", "get_summary", "2026-02-07"],
+  ["¿Cómo nos fue el fin de semana?", "get_summary", '"weekend":true'],
   ["¿Qué tan grave fue lo del 10 de febrero?", "explain_incident", "2026-02-10"],
   ["Lista las caídas entre el 5 y el 8 de febrero", "list_incidents", '"to":"2026-02-08T23:59"'],
   ["¿Cuántos incidentes de severidad media hubo?", "list_incidents", "media"],

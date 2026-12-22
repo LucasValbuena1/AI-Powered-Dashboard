@@ -76,5 +76,5 @@ Fórmulas y detalles en [docs/datos.md](docs/datos.md).
 ## Cómo se usó la IA
 
 - Se construyó con Claude Code: tres agentes en paralelo (datos, dashboard y chat) con un contrato común en `CLAUDE.md`, y una integración final. Los prompts están en `docs/prompts/`.
-- La revisión humana de la web encontró errores que las pruebas no vieron, como un pico falso en el pronóstico y un resumen que minimizaba el incidente grave. Se corrigieron en su origen.
+- Claude revisó la web y encontró errores que las pruebas no vieron, como un pico falso en el pronóstico y un resumen que minimizaba el incidente grave. Se corrigieron en su origen.
 - En el producto, la IA generativa solo interviene si el motor local no entiende la pregunta y hay una key configurada.

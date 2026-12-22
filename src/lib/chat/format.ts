@@ -15,6 +15,7 @@ export const addDays = (date: string, n: number) => {
 };
 
 export const weekdayOf = (date: string) => utcDay(date).getUTCDay();
+export const isWeekend = (date: string) => weekdayOf(date) % 6 === 0;
 
 export const minutesOf = (t: string) => utcDay(t).getTime() / 60000 + Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16));
 

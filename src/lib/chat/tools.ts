@@ -6,7 +6,7 @@ import daysJson from "../../../public/data/days.json";
 import forecastJson from "../../../public/data/forecast.json";
 import qualityJson from "../../../public/data/quality.json";
 import modelsJson from "../../../public/data/models.json";
-import { addMinutes, fmtDate, fmtDateTime, fmtDec, fmtInt, fmtPct, fmtRange, fmtTime, minutesOf } from "./format";
+import { addMinutes, fmtDate, fmtDateTime, fmtDec, fmtInt, fmtPct, fmtRange, fmtTime, isWeekend, minutesOf } from "./format";
 
 // Única fuente de cifras del chat: funciones puras sobre los JSON ya calculados.
 export const series = seriesJson as Point[];
@@ -27,7 +27,8 @@ export type ToolResult = { answer: string; explanation: string; range?: { from: 
 const DateTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/).describe("Fecha y hora local YYYY-MM-DDTHH:mm");
 const DateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Fecha YYYY-MM-DD");
 const Time = z.string().regex(/^\d{2}:\d{2}$/).describe("Hora HH:mm (24 h)");
-const optionalRange = { from: DateTime.optional(), to: DateTime.optional() };
+const weekend = z.boolean().optional().describe("true si la pregunta es sobre el fin de semana (finde): solo sábados y domingos del rango");
+const optionalRange = { from: DateTime.optional(), to: DateTime.optional(), weekend };
 
 export const schemas = {
   get_summary: z.object({ ...optionalRange, rankBy: z.enum(["promedio", "disponibilidad"]).optional(), order: z.enum(["mejor", "peor"]).optional() }),
@@ -38,12 +39,13 @@ export const schemas = {
     stat: z.enum(["promedio", "maximo", "minimo", "todos"]).default("todos"),
     dailyFrom: Time.optional(),
     dailyTo: Time.optional(),
+    weekend,
   }),
   compare_days: z.object({ a: DateOnly, b: DateOnly }),
   list_incidents: z.object({ ...optionalRange, severity: z.enum(["alta", "media", "baja"]).optional() }),
   explain_incident: z.object({ id: z.string().max(40).optional(), ...optionalRange, by: z.enum(["caida", "duracion"]).default("caida") }),
   get_hourly_pattern: z.object({ ...optionalRange }),
-  get_forecast: z.object({ at: DateTime.optional() }),
+  get_forecast: z.object({ at: DateTime.optional(), dailyFrom: Time.optional(), dailyTo: Time.optional() }),
   get_data_quality: z.object({ dimension: z.enum(["completitud", "unicidad", "consistencia", "validez"]).optional() }),
   get_model_info: z.object({ topic: z.enum(["pronostico", "anomalias", "dbscan", "grupos"]).default("pronostico") }),
   explain_metric: z.object({
@@ -62,19 +64,29 @@ export const toolDescriptions: Record<ToolName, string> = {
   list_incidents: "Lista o cuenta incidentes (caídas) en un rango, con filtro opcional de severidad.",
   explain_incident: "Detalle de un incidente: el peor por caída o el más largo por duración, o el de un rango.",
   get_hourly_pattern: "Patrón por hora del día: hora pico y hora más baja.",
-  get_forecast: "Pronóstico futuro, completo o para una hora.",
+  get_forecast: "Pronóstico futuro, completo, para una hora (at) o para una franja (dailyFrom/dailyTo).",
   get_data_quality: "Calidad de datos: completitud, unicidad, consistencia, validez, huecos y duplicados.",
   get_model_info: "Modelo de pronóstico elegido y su error, detección de anomalías, DBSCAN o grupos de días (K-Means).",
   explain_metric: "Definición de una métrica del dashboard.",
 };
 
 // ---------- utilidades ----------
-const pointsBetween = (from: string, to: string) => series.filter((p) => p.t >= from && p.t <= to);
+type Scope = { from: string; to: string; weekend?: boolean };
+const pointsBetween = (from: string, to: string, weekend?: boolean) => series.filter((p) => p.t >= from && p.t <= to && (!weekend || isWeekend(p.t)));
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
 const isWholeDays = (from: string, to: string) => fmtTime(from) === "00:00" && fmtTime(to) === "23:59";
-const overlapping = (from: string, to: string) => incidents.filter((i) => i.start <= to && i.end >= from);
+const overlapping = (from: string, to: string, weekend?: boolean) => incidents.filter((i) => i.start <= to && i.end >= from && (!weekend || isWeekend(i.start)));
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const orFull = (a: { from?: string; to?: string }) => ({ from: a.from ?? FULL_RANGE.from, to: a.to ?? FULL_RANGE.to });
+const weekendDays = ({ from, to }: Scope) => days.map((d) => d.date).filter((d) => isWeekend(d) && d >= from.slice(0, 10) && d <= to.slice(0, 10));
+/** Rango en palabras. Con weekend nombra los días exactos, para que se vea qué se incluyó. */
+const describeScope = (s: Scope) => {
+  if (!s.weekend) return fmtRange(s.from, s.to);
+  const list = weekendDays(s).map((d) => String(Number(d.slice(8))));
+  return `en fin de semana (${list.length > 1 ? `${list.slice(0, -1).join(", ")} y ${list.at(-1)}` : list[0]} de febrero)`;
+};
+// El gráfico solo muestra rangos continuos: con weekend incluiría días que la respuesta no cuenta.
+const chartRange = ({ from, to, weekend }: Scope) => (weekend ? undefined : { from, to });
 
 function noDataReason(from: string, to: string) {
   const first = series[0].t;
@@ -84,8 +96,8 @@ function noDataReason(from: string, to: string) {
   if (gap) return `Está dentro de un hueco ${gap.kind} de ${fmtTime(gap.start)} a ${fmtTime(gap.end)}. "Sin datos" no significa cero tiendas visibles.`;
   return `"Sin datos" no significa cero tiendas visibles.`;
 }
-const noData = (from: string, to: string): ToolResult => ({
-  answer: `No hay lecturas ${fmtRange(from, to)}. ${noDataReason(from, to)}`,
+const noData = (from: string, to: string, weekend?: boolean): ToolResult => ({
+  answer: weekend && !weekendDays({ from, to }).length ? `No hay sábados ni domingos con datos ${fmtRange(from, to)}.` : `No hay lecturas ${describeScope({ from, to, weekend })}. ${noDataReason(from, to)}`,
   explanation: "Busqué lecturas por minuto en ese rango y no existe ninguna. No relleno ni estimo valores faltantes.",
 });
 
@@ -108,8 +120,10 @@ type Args<T extends ToolName> = z.output<(typeof schemas)[T]>;
 
 function getSummary(args: Args<"get_summary">): ToolResult {
   const { from, to } = orFull(args);
-  const selected = days.filter((d) => d.date >= from.slice(0, 10) && d.date <= to.slice(0, 10));
-  if (!selected.length || !pointsBetween(from, to).length) return noData(from, to);
+  const { weekend } = args;
+  const scope = { from, to, weekend };
+  const selected = days.filter((d) => d.date >= from.slice(0, 10) && d.date <= to.slice(0, 10) && (!weekend || isWeekend(d.date)));
+  if (!selected.length || !pointsBetween(from, to, weekend).length) return noData(from, to, weekend);
 
   if (args.rankBy) {
     const key = args.rankBy === "promedio" ? "avg" : "availabilityIdx";
@@ -120,13 +134,13 @@ function getSummary(args: Args<"get_summary">): ToolResult {
     const ranked = [...pool].sort((x, y) => (worst ? x[key] - y[key] : y[key] - x[key]));
     const second = ranked[1] ? ` Le sigue el ${fmtDate(ranked[1].date)} con ${show(ranked[1])}.` : "";
     return {
-      answer: `El ${worst ? "peor" : "mejor"} día por ${args.rankBy} fue el ${fmtDate(ranked[0].date)}: ${show(ranked[0])}.${second}`,
+      answer: `El ${worst ? "peor" : "mejor"} día por ${args.rankBy}${weekend ? ` ${describeScope(scope)}` : ""} fue el ${fmtDate(ranked[0].date)}: ${show(ranked[0])}.${second}`,
       explanation: `Ordené ${plural(pool.length, "día", "días")} por ${args.rankBy}. Los días incompletos se excluyen para que la comparación sea justa.`,
       range: { from: `${ranked[0].date}T00:00`, to: `${ranked[0].date}T23:59` },
     };
   }
 
-  const found = overlapping(from, to);
+  const found = overlapping(from, to, weekend);
   const incidentText = found.length ? `Hubo ${plural(found.length, "incidente", "incidentes")}.` : "No se detectaron incidentes.";
   const oneDay = selected.length === 1 ? selected[0] : undefined;
   // Un día completo usa days.json; cualquier otro tramo se calcula con la serie.
@@ -140,18 +154,18 @@ function getSummary(args: Args<"get_summary">): ToolResult {
       range: { from, to },
     };
   }
-  const s = computeStats({ from, to })!;
-  const idx = availability(pointsBetween(from, to));
+  const s = computeStats(scope)!;
+  const idx = availability(pointsBetween(from, to, weekend));
   const whole = isWholeDays(from, to) && !oneDay;
   const low = selected.reduce((m, d) => (d.availabilityIdx < m.availabilityIdx ? d : m));
   return {
     answer:
-      `Resumen ${fmtRange(from, to)}: promedio de ${fmtInt(s.avg)} tiendas visibles y máximo de ${fmtInt(s.max.v)}, el ${fmtDateTime(s.max.t)}. ` +
+      `Resumen ${describeScope(scope)}: promedio de ${fmtInt(s.avg)} tiendas visibles y máximo de ${fmtInt(s.max.v)}, el ${fmtDateTime(s.max.t)}. ` +
       (idx === null ? "" : `Índice de disponibilidad: ${fmtPct(idx)}. `) +
       (whole ? `El día con el índice más bajo fue el ${fmtDate(low.date)} (${fmtPct(low.availabilityIdx)}). ` : "") +
       incidentText,
     explanation: `Usé ${fmtInt(s.count)} lecturas por minuto${s.trimmed ? " desde las 09:00 de cada día" : ""} y la lista de incidentes. ${INDEX_NOTE}`,
-    range: { from, to },
+    range: chartRange(scope),
   };
 }
 
@@ -183,8 +197,8 @@ function getValueAt({ at }: Args<"get_value_at">): ToolResult {
   };
 }
 
-export function computeStats({ from, to, dailyFrom, dailyTo }: { from: string; to: string; dailyFrom?: string; dailyTo?: string }) {
-  let points = pointsBetween(from, to);
+export function computeStats({ from, to, dailyFrom, dailyTo, weekend }: Scope & { dailyFrom?: string; dailyTo?: string }) {
+  let points = pointsBetween(from, to, weekend);
   if (dailyFrom && dailyTo) points = points.filter((p) => fmtTime(p.t) >= dailyFrom && fmtTime(p.t) <= dailyTo);
   if (!points.length) return null;
   // Sin franja horaria explícita se analiza desde las 09:00, igual que days.json y el dashboard.
@@ -203,8 +217,8 @@ export function computeStats({ from, to, dailyFrom, dailyTo }: { from: string; t
 function getStats(args: Args<"get_stats">): ToolResult {
   const { from, to, stat, dailyFrom, dailyTo } = args;
   const s = computeStats(args);
-  if (!s) return noData(from, to);
-  const where = fmtRange(from, to) + (dailyFrom ? `, solo entre ${dailyFrom} y ${dailyTo} de cada día` : "");
+  if (!s) return noData(from, to, args.weekend);
+  const where = describeScope(args) + (dailyFrom ? (dailyFrom === dailyTo ? `, solo a las ${dailyFrom} de cada día` : `, solo entre ${dailyFrom} y ${dailyTo} de cada día`) : "");
   // Si el rango es de un solo día, basta con la hora.
   const when = (t: string) => (from.slice(0, 10) === to.slice(0, 10) ? `a las ${fmtTime(t)}` : `el ${fmtDateTime(t)}`);
   const parts = {
@@ -219,7 +233,7 @@ function getStats(args: Args<"get_stats">): ToolResult {
   return {
     answer: `Tiendas visibles ${where}: ${body}.${caveat}`,
     explanation: `Usé ${fmtInt(s.count)} lecturas por minuto del rango. ${SERIES_NOTE}${trim} Los huecos no se rellenan.`,
-    range: { from, to },
+    range: chartRange(args),
   };
 }
 
@@ -260,22 +274,23 @@ function compareDays({ a, b }: Args<"compare_days">): ToolResult {
 
 function listIncidents(args: Args<"list_incidents">): ToolResult {
   const { from, to } = orFull(args);
-  if (!pointsBetween(from, to).length) return noData(from, to);
-  const found = overlapping(from, to).filter((i) => !args.severity || i.severity === args.severity).sort((x, y) => x.start.localeCompare(y.start));
+  const scope = { from, to, weekend: args.weekend };
+  if (!pointsBetween(from, to, args.weekend).length) return noData(from, to, args.weekend);
+  const found = overlapping(from, to, args.weekend).filter((i) => !args.severity || i.severity === args.severity).sort((x, y) => x.start.localeCompare(y.start));
   const rule = `Un incidente es valor real / esperado menor que ${fmtDec(models.anomaly.threshold, 2)} durante al menos ${models.anomaly.minMinutes} minutos.`;
   const kind = args.severity ? ` de severidad ${args.severity}` : "";
-  if (!found.length) return { answer: `No se detectaron incidentes${kind} ${fmtRange(from, to)}.`, explanation: `${rule} Ninguno se cruza con el rango.`, range: { from, to } };
+  if (!found.length) return { answer: `No se detectaron incidentes${kind} ${describeScope(scope)}.`, explanation: `${rule} Ninguno se cruza con el rango.`, range: chartRange(scope) };
   return {
-    answer: `${found.length === 1 ? "Se detectó 1 incidente" : `Se detectaron ${found.length} incidentes`}${kind} ${fmtRange(from, to)}:\n${found.map((i) => `• ${describeIncident(i)}`).join("\n")}`,
+    answer: `${found.length === 1 ? "Se detectó 1 incidente" : `Se detectaron ${found.length} incidentes`}${kind} ${describeScope(scope)}:\n${found.map((i) => `• ${describeIncident(i)}`).join("\n")}`,
     explanation: rule,
-    range: { from, to },
+    range: chartRange(scope),
   };
 }
 
 export function pickIncident(args: Args<"explain_incident">) {
   if (args.id) return incidents.find((i) => i.id === args.id);
   const { from, to } = orFull(args);
-  const pool = overlapping(from, to);
+  const pool = overlapping(from, to, args.weekend);
   if (!pool.length) return undefined;
   return pool.reduce((m, i) => (args.by === "duracion" ? i.durationMin > m.durationMin : i.minRatio < m.minRatio) ? i : m);
 }
@@ -284,24 +299,24 @@ function explainIncident(args: Args<"explain_incident">): ToolResult {
   const { from, to } = orFull(args);
   const inc = pickIncident(args);
   if (!inc) {
-    if (!args.id && !pointsBetween(from, to).length) return noData(from, to);
-    return { answer: args.id ? "No encontré un incidente con ese identificador." : `No se detectaron incidentes ${fmtRange(from, to)}.`, explanation: "Busqué en la lista de incidentes detectados." };
+    if (!args.id && !pointsBetween(from, to, args.weekend).length) return noData(from, to, args.weekend);
+    return { answer: args.id ? "No encontré un incidente con ese identificador." : `No se detectaron incidentes ${describeScope({ from, to, weekend: args.weekend })}.`, explanation: "Busqué en la lista de incidentes detectados." };
   }
   const inside = pointsBetween(inc.start, inc.end);
   const low = inside.length ? inside.reduce((m, p) => (p.v < m.v ? p : m)) : undefined;
   const lowText = low ? ` El valor más bajo fue ${fmtInt(low.v)} a las ${fmtTime(low.t)}${low.expected ? `, cuando se esperaban ${fmtInt(low.expected)}` : ""}.` : "";
   return {
     answer:
-      `Incidente del ${fmtDate(inc.start)}, de ${fmtTime(inc.start)} a ${fmtTime(inc.end)} (${fmtInt(inc.durationMin)} min), severidad ${inc.severity}. ` +
+      `${args.weekend && !args.id ? `El ${args.by === "duracion" ? "más largo" : "de mayor caída"} ${describeScope({ from, to, weekend: true })}: incidente` : "Incidente"} del ${fmtDate(inc.start)}, de ${fmtTime(inc.start)} a ${fmtTime(inc.end)} (${fmtInt(inc.durationMin)} min), severidad ${inc.severity}. ` +
       `En el peor momento la métrica cayó ${fmtPct((1 - inc.minRatio) * 100, 0)} frente a lo esperado, y el déficit de todo el tramo fue de ${fmtPct(inc.deficitPct)}.${lowText} Los datos no indican la causa.`,
     explanation: `${args.id ? "Busqué el incidente por identificador" : `Elegí el incidente con ${args.by === "duracion" ? "mayor duración" : "la caída más profunda"} en el rango`}. Caída = 1 − mínimo de real / esperado. Déficit = (esperado − real) / esperado, sumado en el tramo.`,
     range: { from: addMinutes(inc.start, -30), to: addMinutes(inc.end, 30) },
   };
 }
 
-export function hourlyAverages(from: string, to: string) {
+export function hourlyAverages(from: string, to: string, weekend?: boolean) {
   const buckets = new Map<string, number[]>();
-  for (const p of pointsBetween(from, to)) {
+  for (const p of pointsBetween(from, to, weekend)) {
     const hour = p.t.slice(11, 13);
     if (hour < "09") continue;
     const values = buckets.get(hour);
@@ -313,14 +328,15 @@ export function hourlyAverages(from: string, to: string) {
 
 function getHourlyPattern(args: Args<"get_hourly_pattern">): ToolResult {
   const { from, to } = orFull(args);
-  const hours = hourlyAverages(from, to);
-  if (!hours.length) return noData(from, to);
+  const scope = { from, to, weekend: args.weekend };
+  const hours = hourlyAverages(from, to, args.weekend);
+  if (!hours.length) return noData(from, to, args.weekend);
   const peak = hours.reduce((m, h) => (h.avg > m.avg ? h : m));
   const low = hours.reduce((m, h) => (h.avg < m.avg ? h : m));
   return {
-    answer: `Por hora, ${fmtRange(from, to)}: el pico está entre las ${peak.hour}:00 y las ${peak.hour}:59, con ${fmtInt(peak.avg)} tiendas visibles en promedio. La hora más baja es la de las ${low.hour}:00, con ${fmtInt(low.avg)}${low.hour === "09" ? ", porque la serie todavía está subiendo" : ""}.`,
+    answer: `Por hora, ${describeScope(scope)}: el pico está entre las ${peak.hour}:00 y las ${peak.hour}:59, con ${fmtInt(peak.avg)} tiendas visibles en promedio. La hora más baja es la de las ${low.hour}:00, con ${fmtInt(low.avg)}${low.hour === "09" ? ", porque la serie todavía está subiendo" : ""}.`,
     explanation: `Agrupé las lecturas por hora entre las 09:00 y las 23:59 y promedié cada grupo. Antes de las 09:00 la serie está arrancando, y de madrugada no hay datos. ${SERIES_NOTE}`,
-    range: { from, to },
+    range: chartRange(scope),
   };
 }
 
@@ -331,10 +347,12 @@ function forecastAt(at: string) {
   return Math.abs(minutesOf(nearest.t) - minutesOf(at)) <= step ? nearest : undefined;
 }
 
-function getForecast({ at }: Args<"get_forecast">): ToolResult {
+function getForecast({ at, dailyFrom = "00:00", dailyTo = "23:59" }: Args<"get_forecast">): ToolResult {
   if (!forecast.length) return { answer: "No hay pronóstico disponible.", explanation: "El archivo de pronóstico está vacío." };
-  const first = forecast[0];
-  const last = forecast[forecast.length - 1];
+  const inBand = forecast.filter((p) => fmtTime(p.t) >= dailyFrom && fmtTime(p.t) <= dailyTo);
+  const points = inBand.length ? inBand : forecast;
+  const first = points[0];
+  const last = points[points.length - 1];
   const { chosen, candidates } = models.forecast;
   const error = candidates.find((c) => c.name === chosen);
   const explanation = `Modelo elegido: ${chosen}${error ? `, con error medio (MAPE) de ${fmtPct(error.mape)} en validación temporal` : ""}. Es una estimación, no un dato real.`;
@@ -344,9 +362,9 @@ function getForecast({ at }: Args<"get_forecast">): ToolResult {
     if (!p) return { answer: `El pronóstico solo cubre del ${window}; no puedo estimar el ${fmtDateTime(at)}.`, explanation };
     return { answer: `Para el ${fmtDateTime(p.t)} se pronostican ${fmtInt(p.yhat)} tiendas visibles, con una banda de ${fmtInt(p.lower)} a ${fmtInt(p.upper)}.`, explanation };
   }
-  const peak = forecast.reduce((m, p) => (p.yhat > m.yhat ? p : m));
+  const peak = points.reduce((m, p) => (p.yhat > m.yhat ? p : m));
   return {
-    answer: `El pronóstico va del ${window}. El valor más alto se espera a las ${fmtTime(peak.t)}, con ${fmtInt(peak.yhat)} tiendas visibles (entre ${fmtInt(peak.lower)} y ${fmtInt(peak.upper)}), y cierra a las ${fmtTime(last.t)} en ${fmtInt(last.yhat)}.`,
+    answer: `${inBand.length ? "" : `No hay pronóstico entre ${dailyFrom} y ${dailyTo}. `}El pronóstico va del ${window}. El valor más alto se espera a las ${fmtTime(peak.t)}, con ${fmtInt(peak.yhat)} tiendas visibles (entre ${fmtInt(peak.lower)} y ${fmtInt(peak.upper)}), y cierra a las ${fmtTime(last.t)} en ${fmtInt(last.yhat)}.`,
     explanation,
   };
 }

@@ -244,6 +244,91 @@ describe("LLM solo como respaldo", () => {
   });
 });
 
+describe("fin de semana", () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    delete process.env.GROQ_API_KEY;
+    global.fetch = realFetch;
+  });
+  const viaLlm = async (message: string, name: string, args: object) => {
+    process.env.GROQ_API_KEY = "test";
+    global.fetch = jest.fn(async () => new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] } }] })));
+    return answerChat({ message });
+  };
+  const FLOJITO = "¿en qué momento anduvo más flojito el asunto el finde?";
+  const weekendPoints = series.filter((p) => [day(1), day(7), day(8)].includes(p.t.slice(0, 10)) && p.t.slice(11) >= "09:00");
+
+  test.each(["finde", "fin de semana"])("el LLM no puede ignorar \"%s\"", async (word) => {
+    const res = await viaLlm(FLOJITO.replace("finde", word), "get_summary", { ...whole(1, 11), rankBy: "disponibilidad", order: "peor" });
+    expect(res).toMatchObject({ engine: "llm", tool: "get_summary", args: { weekend: true } });
+    const worst = days.filter((d) => [day(1), day(7), day(8)].includes(d.date)).sort((a, b) => a.availabilityIdx - b.availabilityIdx)[0];
+    expect(res.range!.from).toBe(`${worst.date}T00:00`);
+    expect(res.answer).toContain("1, 7 y 8 de febrero");
+    expect(res.answer).not.toMatch(/martes|lunes/);
+  });
+  test("si el LLM elige una función sin ese filtro, se avisa", async () => {
+    const res = await viaLlm("xkcd zutano el finde", "get_model_info", {});
+    expect(res.answer).toContain("No pude aplicar el filtro de fin de semana");
+  });
+  test("las fechas escritas también mandan sobre las del LLM", async () => {
+    const res = await viaLlm("xkcd zutano perengano el 9 de febrero", "get_stats", whole(1, 11));
+    expect(res.args).toMatchObject(whole(9));
+  });
+  test.each(["¿Cuál fue el promedio del finde?", "promedio de los fines de semana", "promedio del fin de semana"])("local, solo 1, 7 y 8: %s", async (message) => {
+    const res = await answerChat({ message });
+    expect(res).toMatchObject({ engine: "local", tool: "get_stats", args: { weekend: true } });
+    expect(res.answer).toContain(fmtInt(weekendPoints.reduce((s, p) => s + p.v, 0) / weekendPoints.length));
+    expect(res.range).toBeUndefined();
+  });
+  test("incidentes", async () => {
+    const res = await answerChat({ message: "¿Qué incidentes hubo el finde?" });
+    expect(res.answer.match(/•/g)).toHaveLength(1);
+    expect(res.answer).toContain("domingo 8 de febrero");
+  });
+  test("la peor caída", async () => {
+    const res = await answerChat({ message: "¿cuál fue la peor caída del finde?" });
+    expect(res.answer).toContain("domingo 8 de febrero, de 18:32");
+  });
+  test("a una hora puntual usa ese minuto de cada día", async () => {
+    const res = await answerChat({ message: "¿cuántas tiendas había el finde a las 4 pm?" });
+    expect(res.args).toMatchObject({ weekend: true, dailyFrom: "16:00", dailyTo: "16:00" });
+    expect(res.answer).not.toContain("No pude");
+  });
+  test("un día dentro del finde conserva su hora", async () => {
+    const res = await answerChat({ message: "¿cuántas había el sábado del finde a las 3 pm?" });
+    expect(res).toMatchObject({ tool: "get_value_at", args: { at: `${day(7)}T15:00` } });
+    expect(res.answer).not.toContain("No pude");
+  });
+  test("\"pasado\" es solo el más reciente", async () => {
+    expect((await answerChat({ message: "promedio del fin de semana pasado" })).answer).toContain("(7 y 8 de febrero)");
+  });
+  test("un seguimiento conserva el filtro", async () => {
+    const first = await answerChat({ message: "¿Cuál fue el máximo del finde?" });
+    const res = await answerChat({ message: "¿y el mínimo?", previous: { tool: first.tool!, args: first.args } });
+    expect(res.args).toMatchObject({ weekend: true, stat: "minimo" });
+  });
+  test.each(["¿Cuál es el pronóstico del finde?", "¿Cómo es la calidad de los datos del finde?"])("no aplicable, se dice: %s", async (message) => {
+    expect((await answerChat({ message })).answer).toContain("No pude aplicar el filtro de fin de semana");
+  });
+  test("comparar el finde con otro día se aclara", async () => {
+    const res = await answerChat({ message: "compara el finde con el 9 de febrero" });
+    expect(res.args).toEqual({ a: day(8), b: day(9) });
+    expect(res.answer).toContain("No puedo comparar el fin de semana como grupo");
+  });
+});
+
+describe("filtros que no se pueden aplicar", () => {
+  test.each([["compara el 9 y el 10 de febrero a las 3 pm", "hora"], ["completitud de los datos del 8 de febrero", "fecha"]])("%s", async (message, filter) => {
+    expect((await answerChat({ message })).answer).toContain(`No pude aplicar el filtro de ${filter}`);
+  });
+  test("el pronóstico de la noche sí respeta la franja", async () => {
+    const res = await answerChat({ message: "¿Qué se pronostica para hoy en la noche?" });
+    const night = forecast.filter((f) => f.t.slice(11) >= "18:00");
+    expect(res.answer).toContain(fmtInt(Math.max(...night.map((f) => f.yhat))));
+    expect(res.answer).not.toContain("No pude");
+  });
+});
+
 describe("POST /api/chat", () => {
   const post = (body: string) => POST(new Request("http://localhost/api/chat", { method: "POST", body }));
   test("responde según el contrato", async () => {
