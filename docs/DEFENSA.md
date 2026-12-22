@@ -91,4 +91,4 @@ El chat no redacta cifras: solo ejecuta funciones con argumentos validados. Si s
 Ingesta continua a una base de series de tiempo, cálculo de lo esperado cada noche y alertas sobre la regla. También agregaría límite de peticiones y autenticación al chat, que hoy no tiene.
 
 **12. ¿Cuánto hizo la IA y cuánto tú?**
-La IA escribió la mayor parte del código. Yo definí el alcance, el contrato de datos y las reglas. El pico falso del pronóstico y el resumen que minimizaba el incidente los detectó Claude al revisar la web, no yo; yo pedí corregirlos. Usé técnicas de mi curso para poder explicar cada una.
+La IA escribió la mayor parte del código. Yo definí el enfoque y las prioridades; Claude redactó el contrato de datos y las reglas, y yo los aprobé. El pico falso del pronóstico y el resumen que minimizaba el incidente los detectó Claude al revisar la web, no yo; yo pedí corregirlos. Usé técnicas de mi curso para poder explicar cada una.
