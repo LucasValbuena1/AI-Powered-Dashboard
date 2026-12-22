@@ -23,7 +23,7 @@ export default function Heatmap({ points }: { points: Point[] }) {
 
   return (
     <>
-      <div className="overflow-x-auto" role="region" aria-label="Mapa de calor por día y hora" tabIndex={0}>
+      <div className="relative overflow-x-auto" role="region" aria-label="Mapa de calor por día y hora" tabIndex={0}>
         <table className="w-full min-w-[720px] table-fixed border-separate border-spacing-0.5 text-[11px] tabular-nums">
           <thead>
             <tr>

@@ -17,7 +17,7 @@ export type Kpi = { label: string; value: string; detail: string; alert?: boolea
 
 export function KpiRow({ items }: { items: Kpi[] }) {
   return (
-    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line 2xl:grid-cols-4">
+    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line xl:grid-cols-4">
       {items.map((k) => (
         <div key={k.label} className="flex flex-col bg-white p-4">
           <dt className="text-sm text-muted">{k.label}</dt>
@@ -76,7 +76,7 @@ export const td = "px-3 py-2.5 align-top tabular-nums";
 
 export function TableScroll({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="-mx-1 overflow-x-auto px-1" role="region" aria-label={label} tabIndex={0}>
+    <div className="relative -mx-1 overflow-x-auto px-1" role="region" aria-label={label} tabIndex={0}>
       <table className="w-full border-collapse text-sm">{children}</table>
     </div>
   );

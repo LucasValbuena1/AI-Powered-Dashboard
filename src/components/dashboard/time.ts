@@ -34,9 +34,10 @@ export function fmtRange(from: string, to: string): string {
     : `${fmtDateTime(from)} a ${fmtDateTime(to)}`;
 }
 
-export function fmtDuration(min: number): string {
+export function fmtDuration(minutes: number): string {
+  const min = Math.round(minutes);
   if (min < 60) return `${fmtInt(min)} min`;
-  const rest = Math.round(min % 60);
+  const rest = min % 60;
   return `${fmtInt(Math.floor(min / 60))} h${rest ? ` ${pad(rest)} min` : ""}`;
 }
 

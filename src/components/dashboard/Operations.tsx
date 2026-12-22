@@ -15,6 +15,9 @@ export default function Operations({ points, incidents, filters, rule, onZoom }:
   const rows = useMemo(() => toChartRows(points), [points]);
   const index = useMemo(() => availability(points), [points]);
   const worst = useMemo(() => worstDrop(points, incidents), [points, incidents]);
+  // Con ventanas de pocos minutos se abre un poco el eje para que los puntos no queden en el borde.
+  const pad = toMin(filters.to) - toMin(filters.from) < 10 ? 5 : 0;
+  const domain: [number, number] = [toMin(filters.from) - pad, toMin(filters.to) + pad];
   const minutes = incidents.reduce((s, i) => s + i.minutes, 0);
   const none = "Sin datos comparables en el filtro";
 
@@ -32,7 +35,7 @@ export default function Operations({ points, incidents, filters, rule, onZoom }:
 
       <Section title="Tiendas visibles: real frente a esperado" note={`${fmtRange(filters.from, filters.to)}. Métrica sintética de monitoreo. Donde la línea se corta no hay datos; no significa cero.`}>
         {points.length === 0 ? (
-          <Empty>No hay lecturas en este filtro. Entre las 00:06 y las 06:11 no se registran datos; prueba otra franja.</Empty>
+          <Empty>No hay lecturas en este filtro: no se registraron datos, que no es lo mismo que cero. Cada noche faltan entre las 00:06 y las 06:11, y hay huecos inesperados listados en Ingeniería. Prueba otro rango.</Empty>
         ) : (
           <>
             <Legend
@@ -44,7 +47,7 @@ export default function Operations({ points, incidents, filters, rule, onZoom }:
               ]}
             />
             <SeriesChart
-              rows={rows} domain={[toMin(filters.from), Math.max(toMin(filters.to), toMin(filters.from) + 1)]}
+              rows={rows} domain={domain}
               markers={incidents.map((i) => ({ from: toMin(i.start), to: toMin(i.end), label: String(i.n) }))}
               label="Gráfico de línea del valor real y el esperado. Los incidentes se detallan en la tabla siguiente."
             />
@@ -52,7 +55,7 @@ export default function Operations({ points, incidents, filters, rule, onZoom }:
         )}
       </Section>
 
-      <Section title="Incidentes" note="Elige uno para acercar el gráfico a esa ventana, con 30 minutos de margen. Los datos no indican la causa.">
+      <Section title="Incidentes" note={incidents.length ? "Elige uno para acercar el gráfico a esa ventana, con 30 minutos de margen. Los datos no indican la causa." : undefined}>
         {incidents.length === 0 ? (
           <Empty>No se detectaron incidentes en este filtro.</Empty>
         ) : (

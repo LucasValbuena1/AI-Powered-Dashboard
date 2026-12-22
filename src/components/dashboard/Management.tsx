@@ -38,7 +38,7 @@ function summarize(index: number | null, incidents: VisibleIncident[], full: Day
   if (forecast.length) {
     const peak = peakOf(forecast);
     const model = models.forecast.candidates.find((c) => c.name === models.forecast.chosen);
-    out.push(`Para el ${fmtDay(peak.t)}, después del último dato, se espera un máximo de ${fmtMillions(peak.yhat)} hacia las ${timeOf(peak.t)} (entre ${fmtMillions(peak.lower)} y ${fmtMillions(peak.upper)})${model ? `; el modelo se equivocó en promedio ${fmtPct(model.mape)} al probarlo con días anteriores` : ""}.`);
+    out.push(`Para el ${fmtDay(peak.t)}, después del último dato, se espera un máximo de ${fmtMillions(peak.yhat)} hacia las ${timeOf(peak.t)} (entre ${fmtMillions(peak.lower)} y ${fmtMillions(peak.upper)})${model ? `; el modelo se equivocó en promedio ${fmtPct(model.mape)} al probarlo con días anteriores (${fmtPct(model.mapeNoIncident)} sin contar el 10 feb)` : ""}.`);
   } else {
     out.push("No hay pronóstico disponible.");
   }
@@ -81,7 +81,7 @@ export default function Management({ points, series, days, incidents, forecast, 
       />
       <IndexHelp />
 
-      <Section title="Comparación por día" note="Promedio de tiendas visibles (métrica sintética) desde las 09:00, dentro del filtro. Las barras claras son días parciales: les faltan horas y no son comparables con el resto.">
+      <Section title="Comparación por día" note="Promedio de tiendas visibles (métrica sintética) desde las 09:00, dentro del filtro. Las barras claras son días parciales: les faltan horas y no son comparables con el resto. La cobertura indica cuántas de las lecturas esperadas llegaron ese día.">
         {summaries.length === 0 ? <Empty>No hay lecturas desde las 09:00 en este filtro.</Empty> : (
           <>
             <Legend items={[{ label: "Día completo", kind: "box", color: C.accent }, { label: "Día parcial", kind: "box", color: C.forecastBand }]} />
@@ -113,7 +113,7 @@ export default function Management({ points, series, days, incidents, forecast, 
             <div className="mt-4">
               <TableScroll label="Tabla de comparación por día">
                 <thead className="border-b border-line">
-                  <tr>{["Día", "Promedio", "Máximo", "Mínimo", "Índice", "En incidente"].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}</tr>
+                  <tr>{["Día", "Promedio", "Máximo", "Mínimo", "Índice", "En incidente", "Cobertura del día"].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}</tr>
                 </thead>
                 <tbody>
                   {summaries.map((d) => (
@@ -124,6 +124,7 @@ export default function Management({ points, series, days, incidents, forecast, 
                       <td className={`${td} whitespace-nowrap`}>{fmtMillions(d.min)} <span className="text-muted">{timeOf(d.minAt)}</span></td>
                       <td className={`${td} whitespace-nowrap`}>{d.index === null ? "–" : fmtPct(d.index)}</td>
                       <td className={`${td} whitespace-nowrap ${d.incidentMin ? "text-incident" : ""}`}>{d.incidentMin ? fmtDuration(d.incidentMin) : "ninguno"}</td>
+                      <td className={td}>{fmtPct(days.find((x) => x.date === d.date)?.coveragePct ?? 0)}</td>
                     </tr>
                   ))}
                 </tbody>

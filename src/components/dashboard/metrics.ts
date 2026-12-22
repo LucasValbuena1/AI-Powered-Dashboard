@@ -5,7 +5,7 @@ export type Filters = { from: string; to: string; hourFrom: number; hourTo: numb
 
 // Antes de las 09:00 la rampa de arranque hace inestable la comparación con lo esperado.
 export const ANALYSIS_START = 9 * 60;
-const MAX_STEP = 5; // minutos sin lectura a partir de los cuales se corta la línea
+const MAX_STEP = 1; // la serie es por minuto: si falta uno, la línea se corta
 const MAX_POINTS = 800;
 
 const inBand = (t: string, f: Filters) => {

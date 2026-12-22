@@ -50,30 +50,35 @@ function QualitySection({ quality }: { quality: Quality }) {
   );
 }
 
-function GapsSection({ quality, points }: { quality: Quality; points: Point[] }) {
-  const gaps = [...quality.gaps].sort((a, b) => (a.kind === b.kind ? a.start.localeCompare(b.start) : a.kind === "inesperado" ? -1 : 1));
-  const unexpected = gaps.filter((g) => g.kind === "inesperado").length;
+function GapsTable({ gaps, label }: { gaps: Quality["gaps"]; label: string }) {
   return (
-    <Section title="2. Huecos y mapa de calor" note={`${fmtInt(gaps.length - unexpected)} huecos nocturnos, que se repiten cada día, y ${fmtInt(unexpected)} ${unexpected === 1 ? "inesperado" : "inesperados"}. No se rellenan ni se cuentan como disponibilidad cero.`}>
-      <h3 className="mb-2 text-sm font-medium">Mediana por hora, en millones (responde a los filtros)</h3>
-      {points.length ? <Heatmap points={points} /> : <Empty>No hay lecturas en este filtro.</Empty>}
-      <details className="mt-5" open={unexpected > 0 && gaps.length <= 4}>
-        <summary className="w-fit cursor-pointer text-sm font-medium text-accent-ink">Ver la lista de huecos</summary>
-        <div className="mt-2">
-          <TableScroll label="Tabla de huecos">
-            <thead className="border-b border-line"><tr>{["Tipo", "Periodo sin datos", "Duración"].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}</tr></thead>
-            <tbody>
-              {gaps.map((g) => (
-                <tr key={g.start} className="border-b border-line last:border-0">
-                  <td className={`${td} ${g.kind === "inesperado" ? "font-semibold" : "text-muted"}`}>{g.kind}</td>
-                  <td className={td}>{fmtRange(g.start, g.end)}</td>
-                  <td className={td}>{fmtDuration(g.minutes)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </TableScroll>
-        </div>
+    <TableScroll label={label}>
+      <thead className="border-b border-line"><tr>{["Periodo sin datos", "Duración"].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}</tr></thead>
+      <tbody>
+        {gaps.map((g) => (
+          <tr key={g.start} className="border-b border-line last:border-0">
+            <td className={td}>{fmtRange(g.start, g.end)}</td>
+            <td className={`${td} whitespace-nowrap`}>{fmtDuration(g.minutes)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </TableScroll>
+  );
+}
+
+function GapsSection({ quality, points }: { quality: Quality; points: Point[] }) {
+  const unexpected = quality.gaps.filter((g) => g.kind === "inesperado").sort((a, b) => b.minutes - a.minutes);
+  const nightly = quality.gaps.filter((g) => g.kind === "nocturno");
+  return (
+    <Section title="2. Huecos y mapa de calor" note={`${fmtInt(nightly.length)} huecos nocturnos, que se repiten cada día, y ${fmtInt(unexpected.length)} ${unexpected.length === 1 ? "inesperado" : "inesperados"}. No se rellenan ni se cuentan como disponibilidad cero.`}>
+      <h3 className="mb-2 text-sm font-medium">Huecos inesperados, del más largo al más corto</h3>
+      {unexpected.length ? <GapsTable gaps={unexpected} label="Tabla de huecos inesperados" /> : <Empty>No hay huecos inesperados.</Empty>}
+      <details className="mt-3">
+        <summary className="w-fit cursor-pointer text-sm font-medium text-accent-ink">Ver los huecos nocturnos</summary>
+        <div className="mt-2"><GapsTable gaps={nightly} label="Tabla de huecos nocturnos" /></div>
       </details>
+      <h3 className="mt-6 mb-2 text-sm font-medium">Mediana por hora, en millones (responde a los filtros)</h3>
+      {points.length ? <Heatmap points={points} /> : <Empty>No hay lecturas en este filtro.</Empty>}
     </Section>
   );
 }
