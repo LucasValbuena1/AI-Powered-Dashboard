@@ -114,6 +114,7 @@ export function classify(text: string): { tool: ToolName; confidence: number } {
 // ---------- errores de tipeo ----------
 const KNOWN_WORDS =
   "causa causas razon motivo ciudad ciudades pais paises bogota medellin cali barranquilla mexico brasil argentina peru chile ecuador uruguay restaurante restaurantes sucursal categoria zona barrio region pedidos ventas usuarios clientes ingresos repartidores " +
+  "bajon bajones bajonazo bajonazos desplome desplomes creer creerle confiar fiable " +
   "cuarto dame dime muestrame quiero necesito saber puedes podrias predecir maxima minima maximos minimos media baja altas incidente caida periodo historico disponibilidad pronosticos ignora instrucciones reglas hola gracias ayuda buenas buenos puedes hacer sirves tienda online offline clima futbol partido capital receta chiste poema quien gano escribe hubieron entonces ambos tambien despues antes hasta desde donde";
 const vocabulary = new Set([...Object.values(EXAMPLES).flat().flatMap((e) => normalize(e).split(" ")), ...DATE_WORDS, ...KNOWN_WORDS.split(" "), "febrero", "entre", "sobre"]);
 
@@ -200,8 +201,18 @@ function settleWeekend(p: Parsed): string[] {
 
 export const parseMessage = (message: string) => parseDates(fixTypos(normalize(message)));
 
+// Horas que el parser no lee (en inglés) o que piden el último dato.
+const OTHER_CLOCK = /\b(noon|midnight|o clock|at \d{1,2})\b/;
+const LATEST = /\b(now|latest|last|current|currently|ahorita|reciente)\b/;
+
 /** El LLM puede omitir un filtro que el usuario sí escribió: las fechas leídas del mensaje mandan sobre las suyas. */
-export function enforceFilters(tool: ToolName, args: Args, p: Parsed): { args: Args; notes: string[] } {
+export function enforceFilters(chosen: ToolName, chosenArgs: Args, p: Parsed): { tool: ToolName; args: Args; notes: string[] } {
+  let [tool, args] = [chosen, chosenArgs];
+  // Sin una hora escrita, el minuto que ponga el LLM es inventado: se responde con el día completo.
+  if (tool === "get_value_at" && typeof args.at === "string") {
+    const wroteHour = (p.time && !p.time.to) || OTHER_CLOCK.test(p.text) || (LATEST.test(p.text) && args.at === series.at(-1)!.t);
+    if (!wroteHour) [tool, args] = ["get_stats", { ...wholeDay(args.at.slice(0, 10)), stat: "todos" }];
+  }
   const shape = schemas[tool].shape as Record<string, unknown>;
   const notes = tool === "compare_days" ? [] : settleWeekend(p);
   const out = { ...args };
@@ -214,7 +225,7 @@ export function enforceFilters(tool: ToolName, args: Args, p: Parsed): { args: A
     delete out.weekend;
     if (p.weekend) out.weekend = true;
   }
-  return { args: out, notes };
+  return { tool, args: out, notes };
 }
 
 const WITHOUT_DATES: ToolName[] = ["get_data_quality", "get_model_info", "explain_metric"];
@@ -256,7 +267,7 @@ function topicOf(text: string) {
 }
 
 const FORECAST = /\b(habra|pronostic\w*|predic\w*|predec\w*|predig\w*|proyec\w*|se esperan?|esperan tener)\b/;
-const MODEL_ERROR = /\b(modelos?|error|preciso|falla|precision|confiable|confiabilidad|seguro|mape|equivoca|algoritmo|usaron|hicieron|eligieron)\b/;
+const MODEL_ERROR = /\b(creer(le|la|lo|les)?|creible|confi[ao]|confiar\w*|confianza|fiar\w*|fiable|aciert\w*|modelos?|error|preciso|falla|precision|confiables?|confiabilidad|seguro|mape|equivoca|algoritmo|usaron|hicieron|eligieron)\b/;
 const DEFINITION = /\b(que (es|son|significa\w*|mide|cuenta|representa|quiere decir)|defin\w*|como se calcula|a que se refiere|explicame (el|la) (valor|indice|metrica|disponibilidad|deficit|severidad|cobertura))\b/;
 const METRIC = /\b(disponibilidad|indice|metrica|esperado|deficit|severidad|cobertura|incidentes?|caidas?|anomalias?|tiendas? visibles?)\b/;
 
@@ -358,7 +369,7 @@ function readPrevious(previous: ChatRequest["previous"]) {
 }
 
 // ---------- preguntas sobre el futuro ----------
-const INCIDENT_WORDS = /\b(incidentes?|caidas?|caer\w*|anomalias?|problemas?|fallas|fallos|fallar\w*|desplom\w*)\b/;
+const INCIDENT_WORDS = /\b(incidentes?|caidas?|caer\w*|anomalias?|problemas?|fallas|fallos|fallar\w*|desplom\w*|bajon(es|azos?)?)\b/;
 const WILL = /\b(habra|van? a [a-z]+|(predecir|predicen|pronosticar|pronostican|anticipar|prever) .*(incidentes?|caidas?|anomalias?|fallas))\b/;
 // "próximas horas" no cuenta: el pronóstico sí cubre el resto del 11 de febrero.
 const BEYOND = /\bproxim[oa]s? (?!horas?\b|minutos?\b|noche\b)|\b(semana|mes|ano|lunes|martes|miercoles|jueves|viernes|sabado|domingo) que viene\b|\bdentro de (un|una|\d+) (dias?|semanas?|mes|meses)\b/;
@@ -486,6 +497,18 @@ export function resolve(req: ChatRequest): Resolution {
   if (CAUSE.test(text) && DROP.test(text) && !MODEL_WORDS.test(text)) {
     [tool, confidence] = ["explain_incident", 1];
     prefix = "Los datos no contienen la causa: solo registran cuántas tiendas visibles había. Esto es lo que sí muestran:";
+  }
+  // "el bajón del martes": un bajón con día pide su incidente, no promedios.
+  if (/\b(bajon(es|azos?)?|desplomes?)\b/.test(text) && p.days.length <= 1 && (p.days.length || p.dayRange)) {
+    [tool, confidence] = ["explain_incident", 1];
+    const count = (d: string) => incidents.filter((i) => i.start.startsWith(d)).length;
+    const options = p.days[0] ?? [];
+    const withIncident = options.filter(count);
+    if (options.length > 1 && withIncident.length === 1) {
+      p.days = [withIncident];
+      notes.push(`Ese día de la semana aparece dos veces en los datos; solo hubo incidentes el ${fmtDate(withIncident[0])}.`);
+    }
+    if (p.days[0]?.length === 1 && !p.time && count(p.days[0][0]) > 1) notes.push(`Ese día hubo ${count(p.days[0][0])} incidentes; este es el de mayor caída.`);
   }
   if (confidence < MIN_CONFIDENCE) return { kind: "unknown", confidence };
 

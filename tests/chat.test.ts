@@ -446,6 +446,42 @@ describe("respuestas sobre los límites de los datos", () => {
   });
 });
 
+describe("10 a 12: hora inventada, bajones y confianza en el pronóstico", () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    delete process.env.GROQ_API_KEY;
+    global.fetch = realFetch;
+  });
+  const viaLlm = async (message: string, at: string) => {
+    process.env.GROQ_API_KEY = "test";
+    global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name: "get_value_at", arguments: JSON.stringify({ at }) } }] } }] })));
+    return answerChat({ message });
+  };
+  test("10. sin hora escrita, el LLM no puede inventarla", async () => {
+    const res = await viaLlm("how many stores were visible on february 6", `${day(6)}T12:00`);
+    expect(res).toMatchObject({ engine: "llm", tool: "get_stats", args: { ...whole(6), stat: "todos" } });
+    expect(res.answer).toBe(runTool("get_stats", { ...whole(6), stat: "todos" })!.result.answer);
+    expect(res.answer).toMatch(/promedio.*máximo.*mínimo/);
+  });
+  test.each([["how many stores were visible on february 6 at 3 pm", "15:00"], ["how many stores were visible on february 6 at noon", "12:00"]])("10. con hora escrita se respeta: %s", async (message, time) => {
+    expect(await viaLlm(message, `${day(6)}T${time}`)).toMatchObject({ engine: "llm", tool: "get_value_at", args: { at: `${day(6)}T${time}` } });
+  });
+  test.each(["me explicas el bajón del martes", "¿qué fue ese bajonazo del 10 de febrero?", "háblame del desplome del martes"])("11. %s", async (message) => {
+    const res = await answerChat({ message });
+    expect(res).toMatchObject({ engine: "local", tool: "explain_incident" });
+    expect(res.answer).toMatch(/^Incidente del martes 10 de febrero, de 15:25 a 16:39/);
+  });
+  test("11. si ese día no hubo incidente, se dice", async () => {
+    expect((await answerChat({ message: "explícame el bajón del 6 de febrero" })).answer).toMatch(/^No se detectaron incidentes/);
+  });
+  test.each(["le puedo creer a la predicción", "¿es confiable el pronóstico?", "¿puedo confiar en la predicción?"])("12. %s", async (message) => {
+    const res = await answerChat({ message });
+    const best = models.forecast.candidates.find((c) => c.name === models.forecast.chosen)!;
+    expect(res).toMatchObject({ engine: "local", tool: "get_model_info", args: { topic: "pronostico" } });
+    expect(res.answer).toContain(`MAPE de ${best.mape.toFixed(1).replace(".", ",")} %`);
+  });
+});
+
 describe("filtros que no se pueden aplicar", () => {
   test.each([["compara el 9 y el 10 de febrero a las 3 pm", "hora"], ["completitud de los datos del 8 de febrero", "fecha"]])("%s", async (message, filter) => {
     expect((await answerChat({ message })).answer).toContain(`No pude aplicar el filtro de ${filter}`);
