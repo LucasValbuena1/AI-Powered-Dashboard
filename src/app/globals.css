@@ -1,26 +1,45 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* Un solo acento (naranja). El rojo se reserva para incidentes. */
+@theme {
+  --color-paper: #fcfbfa;
+  --color-ink: #1f1b18;
+  --color-muted: #665f59;
+  --color-line: #e7e2dd;
+  --color-accent: #e8590c;
+  --color-accent-ink: #b84305;
+  --color-accent-soft: #fdf0e7;
+  --color-incident: #b4152b;
+  --color-incident-soft: #fbecee;
+}
+
+html {
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent-ink);
+  outline-offset: 2px;
+}
+
+/* "Sin datos" se distingue por trama, no solo por color. */
+.no-data {
+  background: repeating-linear-gradient(135deg, #f3f0ed 0 3px, #ddd7d1 3px 4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }
