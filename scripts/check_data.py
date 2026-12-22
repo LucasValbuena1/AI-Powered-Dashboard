@@ -90,6 +90,11 @@ def check_forecast():
     for p in fc:
         keys(p, ["t", "yhat", "lower", "upper"], "forecast")
         assert 0 < p["lower"] <= p["yhat"] <= p["upper"], p
+    # Sin picos falsos: ningún punto se aparta más de 5 % del promedio de sus vecinos antes
+    # de las 22:00 (después empieza el descenso nocturno). Atrapa residuos de un incidente.
+    for a, b, c in zip(fc, fc[1:], fc[2:]):
+        if b["t"][11:] < "22:00":
+            assert abs(b["yhat"] / ((a["yhat"] + c["yhat"]) / 2) - 1) < 0.05, f"pico aislado: {b}"
 
 
 def check_quality():

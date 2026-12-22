@@ -39,6 +39,10 @@ export function IndexHelp() {
         100 % significa “como se esperaba”; 80 %, un quinto por debajo. Se calcula desde las 09:00, porque antes la rampa
         de arranque hace inestable la comparación. No mide tiendas individuales ni explica causas.
       </p>
+      <p className="mt-2 max-w-[75ch] leading-relaxed">
+        <strong className="text-ink">Limitación:</strong> como lo esperado se ajusta al nivel de cada día, el índice de un día tiende a 100 %.
+        Sirve para detectar caídas dentro del día, pero no un día completo bajo. Para eso, compara el promedio por día en Gerencia.
+      </p>
     </details>
   );
 }

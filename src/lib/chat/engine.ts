@@ -225,6 +225,9 @@ function refine(tool: ToolName, text: string, p: Parsed): ToolName {
   const stat = statOf(text.replace(/\bcuantas\b/, ""));
   if (tool === "get_value_at" && (!p.time || p.time.to)) return "get_stats";
   if (tool === "get_stats" && p.time && !p.time.to && !stat) return "get_value_at";
+  // "¿cómo estuvo el 10 a las 4 pm?" pide un minuto; "la peor caída" pide un incidente, no un día.
+  if (tool === "get_summary" && p.time && !p.time.to) return "get_value_at";
+  if (tool === "get_summary" && has(text, /\b(peor|mayor) (caida|incidente|anomalia)\b/)) return "explain_incident";
   if (tool === "get_summary" && stat && !has(text, /\b(dias?|disponibilidad|indice|resumen)\b/)) return "get_stats";
   if (tool === "explain_metric" && !has(text, DEFINITION) && has(text, /\b(incidentes?|caidas?|anomalias?)\b/)) return "list_incidents";
   if (tool === "list_incidents" && has(text, /\b(peor|incidente mas|caida mas)\b/)) return "explain_incident";

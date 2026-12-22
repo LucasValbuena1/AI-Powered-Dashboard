@@ -6,7 +6,7 @@ import { dateOf, fmtDay } from "./time";
 
 type Props = { filters: Filters; bounds: { from: string; to: string }; days: string[]; onChange: (f: Filters) => void };
 
-const field = "h-10 w-full rounded-md border border-[#8f8780] bg-white px-2 text-sm tabular-nums";
+const field = "h-10 w-full min-w-0 rounded-md border border-[#8f8780] bg-white px-2 text-sm tabular-nums";
 const hour = (h: number) => (h === 24 ? "23:59" : `${String(h).padStart(2, "0")}:00`);
 
 /** Borrador local: mientras se escribe, el navegador emite fechas parciales que no deben filtrar. */
@@ -42,12 +42,13 @@ export default function FilterBar({ filters, bounds, days, onChange }: Props) {
   const activeDay = days.find((d) => filters.from === clamp(`${d}T00:00`) && filters.to === clamp(`${d}T23:59`));
 
   return (
-    <section aria-label="Filtros" className="rounded-lg border border-line bg-white p-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1fr_1fr_7rem_7rem_auto] lg:items-end">
-        <div className="col-span-2 sm:col-span-1">
+    <section aria-label="Filtros" className="@container rounded-lg border border-line bg-white p-4">
+      {/* Se adapta al ancho de la tarjeta, no de la ventana: la columna del chat le quita espacio. */}
+      <div className="grid grid-cols-2 gap-3 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem_7rem_auto] @3xl:items-end">
+        <div className="col-span-2 min-w-0 @md:col-span-1">
           <DateField label="Desde" value={filters.from} min={bounds.from} max={filters.to} onCommit={(from) => onChange({ ...filters, from })} />
         </div>
-        <div className="col-span-2 sm:col-span-1">
+        <div className="col-span-2 min-w-0 @md:col-span-1">
           <DateField label="Hasta" value={filters.to} min={filters.from} max={bounds.to} onCommit={(to) => onChange({ ...filters, to })} />
         </div>
         <label className="block text-xs font-medium text-muted">
@@ -64,7 +65,7 @@ export default function FilterBar({ filters, bounds, days, onChange }: Props) {
         </label>
         <button
           type="button" disabled={isAll} onClick={() => onChange({ ...bounds, hourFrom: 0, hourTo: 24 })}
-          className="col-span-2 h-10 rounded-md border border-line px-3 text-sm font-medium hover:bg-accent-soft disabled:text-muted disabled:hover:bg-transparent lg:col-span-1"
+          className="col-span-2 h-10 rounded-md border border-line px-3 text-sm font-medium hover:bg-accent-soft disabled:text-muted disabled:hover:bg-transparent @3xl:col-span-1"
         >
           Ver todo
         </button>

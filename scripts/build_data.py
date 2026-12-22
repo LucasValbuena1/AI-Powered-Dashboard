@@ -44,6 +44,7 @@ STABLE_FROM = "09:00"  # antes, la rampa de arranque hace inestable el ratio rea
 RATIO_THRESHOLD = 0.85
 MIN_INCIDENT_MIN = 3
 MERGE_GAP_MIN = 5
+RECOVERED_RATIO = 0.95  # al limpiar para entrenar, un incidente se extiende hasta recuperar este índice
 WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 HEADER_RE = re.compile(r"^\w{3} (\w{3} \d{2} \d{4} \d{2}:\d{2}:\d{2}) GMT([+-]\d{4}) \((.*)\)$")
 
@@ -51,6 +52,11 @@ HEADER_RE = re.compile(r"^\w{3} (\w{3} \d{2} \d{4} \d{2}:\d{2}:\d{2}) GMT([+-]\d
 def num(x: float) -> str:
     """Número con separador de miles en formato colombiano (punto)."""
     return f"{x:,.0f}".replace(",", ".")
+
+
+def dec(x: float, digits: int = 1) -> str:
+    """Número con coma decimal, para los textos que se muestran."""
+    return f"{x:.{digits}f}".replace(".", ",")
 
 
 def fmt(ts: pd.Timestamp) -> str:
@@ -373,11 +379,27 @@ def candidate_predictions(train: pd.DataFrame, today: pd.Series, weekday: int) -
     return preds
 
 
-def fill_incidents(mat: pd.DataFrame, exp: pd.DataFrame, incidents: list[dict]) -> pd.DataFrame:
-    """Copia con los minutos de incidente reemplazados por el esperado (para entrenar)."""
+def with_edges(ratio: pd.Series, inc: dict) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """Extiende un incidente a su caída y recuperación: minutos contiguos con índice < 0.95.
+
+    La regla corta en 0.85, así que el borde (p. ej. 10 feb 16:40, índice 0.851) no es
+    "incidente", pero sigue siendo parte de la caída y no debe copiarse al pronóstico.
+    Se detiene al recuperar el nivel o al llegar a un hueco de datos.
+    """
+    minute = pd.Timedelta(minutes=1)
+    start, end = pd.Timestamp(inc["start"]), pd.Timestamp(inc["end"])
+    while ratio.get(start - minute, 1.0) < RECOVERED_RATIO:
+        start -= minute
+    while ratio.get(end + minute, 1.0) < RECOVERED_RATIO:
+        end += minute
+    return start, end
+
+
+def fill_incidents(mat: pd.DataFrame, exp: pd.DataFrame, incidents: list[dict], ratio: pd.Series) -> pd.DataFrame:
+    """Copia con cada incidente y sus bordes reemplazados por el esperado (para entrenar)."""
     out = mat.copy()
     for inc in incidents:
-        s, e = pd.Timestamp(inc["start"]), pd.Timestamp(inc["end"])
+        s, e = with_edges(ratio, inc)
         day = s.normalize()
         cols = [m for m in out.columns if s.hour * 60 + s.minute <= m <= e.hour * 60 + e.minute]
         out.loc[day, cols] = exp.loc[day, cols]
@@ -428,9 +450,13 @@ def forecast(mat: pd.DataFrame, train_mat: pd.DataFrame) -> tuple[list[dict], di
     best = min(c["mapeNoIncident"] for c in candidates)
     tied = [c["name"] for c in candidates if c["mapeNoIncident"] - best < TIE_PP]
     chosen = min(tied, key=SIMPLICITY.index)
+    why = (
+        f"Empatan (a menos de {dec(TIE_PP)} puntos): {', '.join(tied)}. Se elige '{chosen}' por ser el más simple del empate. "
+        if len(tied) > 1 else
+        f"'{chosen}' gana por más de {dec(TIE_PP)} puntos a los demás y además es de los más simples: un modelo más complejo no mejora el error. "
+    )
     reason = (
-        f"Menor MAPE sin el 10 feb: {best:.1f} %. Empatan (a menos de {TIE_PP} pp): {', '.join(tied)}. "
-        f"Se elige '{chosen}' por ser el más simple del empate: es fácil de explicar y un modelo más complejo no mejora el error. "
+        f"Menor MAPE sin el 10 feb: {dec(best, 2)} %. {why}"
         "Se compara sin el 10 feb porque su incidente es un error que ningún modelo puede anticipar."
     )
 
@@ -543,14 +569,14 @@ def main() -> None:
     incidents = detect_incidents(ratio, real_s, exp_s)
     check = dbscan_check(ratio, incidents)
 
-    filled = fill_incidents(mat, exp, incidents)
+    filled = fill_incidents(mat, exp, incidents, ratio)
     fpoints, finfo = forecast(mat, filled)
     labels, cinfo, sil = cluster_days(hourly_features(filled))
     days = build_days(mat, exp, readings, labels)
 
     models = {
         "anomaly": {"description": "Índice = real / esperado. Esperado = mediana de los otros días en ese minuto x nivel del día. "
-                                   f"Incidente: desde las 09:00, índice < {RATIO_THRESHOLD} al menos {MIN_INCIDENT_MIN} min, uniendo cortes de hasta {MERGE_GAP_MIN} min.",
+                                   f"Incidente: desde las 09:00, índice < {dec(RATIO_THRESHOLD, 2)} al menos {MIN_INCIDENT_MIN} min, uniendo cortes de hasta {MERGE_GAP_MIN} min.",
                     "threshold": RATIO_THRESHOLD, "minMinutes": MIN_INCIDENT_MIN},
         "forecast": strip_private(finfo),
         "anomalyCheck": strip_private(check),
@@ -570,7 +596,7 @@ def main() -> None:
     for d in quality["dimensions"]:
         print(f"  {d['dimension']}: {d['score']}")
     for i in incidents:
-        print("  inc", i)
+        print("  inc", i, "limpieza:", *(t.strftime("%H:%M") for t in with_edges(ratio, i)))
     print("DBSCAN:", check)
     for c in finfo["candidates"]:
         print("  fc", c)

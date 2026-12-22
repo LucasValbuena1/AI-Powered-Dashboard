@@ -77,7 +77,9 @@ Conclusión: la regla es más específica y DBSCAN es más sensible. Se usa la r
 - Nunca se particiona al azar: mezclaría minutos futuros en el entrenamiento.
 
 **Limpieza de los días de entrenamiento.**
-- Los minutos de incidente se reemplazan por su esperado, para no copiar una caída al futuro.
+- Los minutos de incidente **y sus bordes** se reemplazan por su esperado, para no copiar una caída al futuro.
+- El borde son los minutos contiguos con índice < 95 %, hasta recuperar ese nivel o llegar a un hueco. Rangos limpiados: 5 feb 10:01-10:06 y 21:08-21:15, 8 feb 18:29-19:00 y 10 feb 15:24-16:42.
+- Por qué hace falta: la regla de incidentes corta en 85 %. El 10 feb a las 16:40 el índice era 0,851, así que ese minuto no se limpiaba y el modelo "ayer" lo copiaba como una caída falsa el 11 feb a las 16:40 (5,10 M en vez de 6,00 M). La definición de incidente no cambió. `check_data.py` ahora falla si aparece un pico aislado.
 - El hueco del 8 feb se interpola linealmente. Esto se hace solo aquí y en K-Means; la serie mostrada nunca se interpola.
 
 Candidatos (`nivel` = mediana entre 09:00 y 15:00 de real / referencia):
@@ -89,39 +91,39 @@ Candidatos (`nivel` = mediana entre 09:00 y 15:00 de real / referencia):
 
 | Candidato | MAPE | MAPE sin 10 feb | MAE | RMSE |
 |---|---|---|---|---|
-| Igual que ayer | 11,34 % | 8,35 % | 412.931 | 628.624 |
-| **Ayer ajustado por nivel** | **7,08 %** | **3,95 %** | **216.790** | **508.525** |
-| Perfil mediano por nivel | 7,33 % | 4,40 % | 227.508 | 547.616 |
-| Ridge polinomial | 7,79 % | 4,71 % | 239.776 | 532.444 |
-| Random Forest | 7,91 % | 4,78 % | 257.367 | 553.789 |
+| Igual que ayer | 11,19 % | 8,17 % | 406.134 | 621.939 |
+| **Ayer ajustado por nivel** | **6,97 %** | **3,82 %** | **211.546** | **506.485** |
+| Perfil mediano por nivel | 7,33 % | 4,40 % | 227.503 | 547.447 |
+| Ridge polinomial | 7,79 % | 4,72 % | 240.244 | 532.998 |
+| Random Forest | 7,78 % | 4,73 % | 251.127 | 550.451 |
 
 (MAPE agrupando todos los puntos de los 7 días; el detalle por día está en `models.json → forecast.folds`.)
 
 **Elección:**
 - Se compara sin el 10 feb, porque su incidente es un error que ningún modelo puede anticipar.
 - Diferencias menores a 0,5 puntos se consideran empate. Entre los empatados se elige el más simple (orden: ayer < ayer por nivel < perfil < Ridge < RF).
-- Gana **"Ayer ajustado por nivel"**. Además es el mejor en todas las métricas, así que los modelos complejos no aportan.
-- **Banda:** cuantiles 5 % y 95 % del error relativo de ese modelo en la validación (de −12,2 % a +7,2 %). Incluye el 10 feb, así que la banda es más ancha hacia abajo.
+- Gana **"Ayer ajustado por nivel"**, sin empate: le saca 0,58 puntos al segundo. Es el mejor en las cuatro métricas agregadas, así que los modelos complejos no aportan. No gana todos los días: el 9 feb el perfil mediano fue mejor (3,80 % frente a 7,00 %).
+- **Banda:** cuantiles 5 % y 95 % del error relativo de ese modelo en la validación (de −12,2 % a +7,0 %). Incluye el 10 feb, así que la banda es más ancha hacia abajo.
 
 **Diferencias con la exploración previa** (ayer 8,6 / 4,7 / 4,8 / 7,6 / 4,7 sin el 10 feb):
-- Aquí ayer por nivel da 3,95 y perfil 4,40, mejor que antes, porque los días de entrenamiento se limpian de incidentes.
-- Ridge da 4,71 en vez de 7,6, porque modela la forma normalizada por el nivel de la mañana y no el valor absoluto.
-- RF da 4,78 en vez de 4,7; con estas variables no mejora a los simples.
+- Aquí ayer por nivel da 3,82 y perfil 4,40, mejor que antes, porque los días de entrenamiento se limpian de incidentes.
+- Ridge da 4,72 en vez de 7,6, porque modela la forma normalizada por el nivel de la mañana y no el valor absoluto.
+- RF da 4,73, casi igual que antes (4,7); con estas variables no mejora a los simples.
 
-El orden general se mantiene: "igual que ayer" es claramente peor, y los métodos ajustados por nivel empatan con RF o le ganan.
+El orden general se mantiene: "igual que ayer" es claramente peor, y los métodos ajustados por nivel le ganan a RF.
 
 **Limitación:** el "esperado" usado para marcar incidentes se calcula con todos los días, incluidos días posteriores al evaluado. Solo afecta a qué minutos se limpian en el entrenamiento, no a las variables del día evaluado. Aun así es una fuga leve, que declaramos.
 
 ## 6. K-Means de días (P11, exploratorio)
 
-- **Datos:** días completos del 1 al 10 feb. Cada día se describe con su nivel medio por hora de 09 a 23 (15 variables). Los minutos de incidente se reemplazan por el esperado y solo se interpola el hueco del 8 feb.
+- **Datos:** días completos del 1 al 10 feb. Cada día se describe con su nivel medio por hora de 09 a 23 (15 variables). Los incidentes y sus bordes se reemplazan por el esperado y solo se interpola el hueco del 8 feb.
 - **Método:** `StandardScaler`, K-Means con `n_init=10` y `random_state=42`, probando k = 2, 3 y 4.
 
 | k | Silueta |
 |---|---|
-| **2** | **0,615** |
-| 3 | 0,476 |
-| 4 | 0,394 |
+| **2** | **0,616** |
+| 3 | 0,465 |
+| 4 | 0,385 |
 
 **k = 2:**
 - **"Nivel bajo":** 1, 2, 8 y 9 feb, es decir los domingos y los lunes.
@@ -145,5 +147,6 @@ Coincide con la exploración previa (0,62). Con 10 días es una exploración, no
 - La métrica es sintética y su unidad no está documentada. No se afirma que sean tiendas únicas.
 - No hay dimensiones de tienda, ciudad ni país, ni eventos. Los incidentes son caídas de la serie agregada, sin causa conocida.
 - "Esperado" e "índice de disponibilidad" son definiciones nuestras.
+- **El índice no detecta un día completo bajo.** El esperado se multiplica por el nivel del propio día, así que el índice diario tiende a 100 %: el lunes 2 feb tuvo el promedio más bajo (3,10 M) y aun así su índice es 99,3 %. Sirve para caídas dentro del día; para comparar días se usa el promedio.
 - Hay 10 días de historia: la validación tiene solo 7 pliegues y K-Means es exploratorio.
 - El 11 feb está incompleto (hasta 15:00). Su esperado y su índice usan el nivel estimado de 09:00 a 15:00.

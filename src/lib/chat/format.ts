@@ -22,7 +22,8 @@ export const addMinutes = (t: string, n: number) => new Date((minutesOf(t) + n) 
 
 export const fmtInt = (n: number) => Math.round(n).toLocaleString("es-CO", { useGrouping: true });
 export const fmtDec = (n: number, digits = 1) => n.toLocaleString("es-CO", { maximumFractionDigits: digits });
-export const fmtPct = (n: number, digits = 1) => `${fmtDec(n, digits)} %`;
+// Decimales fijos ("4,0 %"), igual que en el dashboard.
+export const fmtPct = (n: number, digits = 1) => `${n.toLocaleString("es-CO", { minimumFractionDigits: digits, maximumFractionDigits: digits })} %`;
 
 export const fmtDate = (t: string) => {
   const [y, m, d] = t.slice(0, 10).split("-").map(Number);

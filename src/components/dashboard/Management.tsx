@@ -18,6 +18,7 @@ function summarize(index: number | null, incidents: VisibleIncident[], full: Day
   if (index === null) {
     out.push("El filtro no tiene datos comparables desde las 09:00, así que no se calcula el índice de disponibilidad.");
   } else {
+    const severe = incidents.filter((i) => i.severity === "alta");
     const state = index >= 99 ? "en línea con lo esperado" : index >= 95 ? "ligeramente por debajo de lo esperado" : "claramente por debajo de lo esperado";
     const minutes = incidents.reduce((s, i) => s + i.minutes, 0);
     const longest = incidents.length ? incidents.reduce((a, b) => (b.minutes > a.minutes ? b : a)) : null;
@@ -26,7 +27,17 @@ function summarize(index: number | null, incidents: VisibleIncident[], full: Day
       : incidents.length === 1
         ? `con un incidente de ${fmtDuration(minutes)} el ${fmtDay(longest.start)}`
         : `con ${incidents.length} incidentes que suman ${fmtDuration(minutes)}; el más largo fue el ${fmtDay(longest.start)} (${fmtDuration(longest.minutes)})`;
-    out.push(`El periodo estuvo ${state}: índice de ${fmtPct(index)}, ${tail}.`);
+    if (severe.length) {
+      // Un incidente grave va primero: el promedio del periodo lo diluye y lo haría parecer menor.
+      const worst = severe.reduce((a, b) => (b.minRatio < a.minRatio ? b : a));
+      const others = incidents.length - 1;
+      out.push(
+        `El ${fmtDay(worst.start)} hubo un incidente de severidad alta: duró ${fmtDuration(worst.durationMin)} (${timeOf(worst.start)} a ${timeOf(worst.end)}) y la métrica llegó a caer ${fmtPct((1 - worst.minRatio) * 100)} frente a lo esperado. ` +
+        `${others ? `Hubo ${others === 1 ? "otro incidente" : `otros ${others} incidentes`} en el periodo. ` : ""}El índice del periodo es ${fmtPct(index)}, pero es un promedio y diluye las caídas cortas.`,
+      );
+    } else {
+      out.push(`El periodo estuvo ${state}: índice de ${fmtPct(index)}, ${tail}.`);
+    }
   }
   if (full.length >= 2) {
     const hi = full.reduce((a, b) => (b.avg > a.avg ? b : a));

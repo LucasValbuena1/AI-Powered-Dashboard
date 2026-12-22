@@ -391,7 +391,7 @@ function getModelInfo({ topic }: Args<"get_model_info">): ToolResult {
 }
 
 const metricText: Record<Args<"explain_metric">["metric"], () => string> = {
-  disponibilidad: () => "El índice de disponibilidad es valor real / valor esperado × 100. 100 significa que la métrica está donde se esperaba. Es una definición propia de este dashboard, no una métrica oficial.",
+  disponibilidad: () => "El índice de disponibilidad es valor real / valor esperado × 100. 100 significa que la métrica está donde se esperaba. Es una definición propia de este dashboard, no una métrica oficial. Lo esperado se ajusta al nivel de cada día, así que detecta caídas dentro del día, pero no un día completo bajo.",
   tiendas_visibles: () => "\"Tiendas visibles\" es una métrica sintética de monitoreo (synthetic_monitoring_visible_stores), leída cada 10 segundos. Su unidad no está documentada, así que no se puede afirmar que cuente tiendas únicas.",
   valor_esperado: () => "El valor esperado de un minuto es la mediana de los otros días en ese mismo minuto, ajustada por el nivel del día. Se calcula desde las 09:00 y sirve de referencia para detectar caídas.",
   incidente: () => `Un incidente es un tramo con valor real / esperado menor que ${fmtDec(models.anomaly.threshold, 2)} durante al menos ${models.anomaly.minMinutes} minutos. Es una detección estadística: los datos no indican la causa.`,

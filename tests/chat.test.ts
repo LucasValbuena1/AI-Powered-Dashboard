@@ -36,6 +36,8 @@ const CASES: Case[] = [
   ["insidentes de severidad alta", "list_incidents", { severity: "alta" }],
   ["hubo caidas el juevez", "list_incidents", whole(5)],
   ["¿Cuál fue el peor incidente?", "explain_incident", { by: "caida" }],
+  ["¿cuál fue la peor caída?", "explain_incident", { by: "caida" }],
+  ["¿cómo estuvo el 10 de febrero a las 4 pm?", "get_value_at", { at: `${day(10)}T16:00` }],
   ["cual fue el incidente mas largo", "explain_incident", { by: "duracion" }],
   ["¿Por qué cayó la métrica el 10 de febrero?", "explain_incident", { ...whole(10), by: "caida" }],
   ["¿A qué hora hay más tiendas visibles?", "get_hourly_pattern", {}],
@@ -176,6 +178,13 @@ describe("las cifras salen de los JSON", () => {
     expect((await answerChat({ message: "¿Qué modelo usaron para el pronóstico?" })).answer).toContain(models.forecast.chosen);
     expect((await answerChat({ message: "¿Cómo es la calidad de los datos?" })).answer).toContain(fmtInt(quality.uniqueReadings));
   });
+});
+
+test("los porcentajes usan coma decimal", async () => {
+  for (const message of ["¿Qué modelo usaron para el pronóstico?", "como detectan las anomalias", "compara el 5 y el 6 de febrero"]) {
+    const res = await answerChat({ message });
+    expect(res.answer + res.explanation).not.toMatch(/\d\.\d{1,2}(?!\d)/);
+  }
 });
 
 describe("huecos y límites", () => {
