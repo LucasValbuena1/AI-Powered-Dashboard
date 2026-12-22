@@ -51,13 +51,14 @@ function readClock(h: string, min?: string, half?: string, mer?: string): Clock 
   if (hour > 23 || m > 59) return null;
   const kind = !mer ? null : /^(am|de la manana|de la madrugada)$/.test(mer) ? "am" : /^(pm|de la tarde|de la noche)$/.test(mer) ? "pm" : "24";
   // "12 de la noche" es medianoche
-  return { h: hour, m, mer: mer === "de la noche" && hour === 12 ? "am" : kind };
+  // "04:00" con cero inicial es formato de 24 horas
+  return { h: hour, m, mer: mer === "de la noche" && hour === 12 ? "am" : (kind ?? (h.startsWith("0") ? "24" : null)) };
 }
 const inMinutes = (c: Clock, mer: Clock["mer"]) => ((mer === "pm" && c.h < 12 ? c.h + 12 : mer === "am" && c.h === 12 ? 0 : c.h) * 60) + c.m;
 const toTime = (total: number) => `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
 const isVague = (c: Clock) => c.mer === null && c.h >= 1 && c.h <= 11;
-// Sin a. m./p. m.: de 1 a 5 se asume la tarde, porque de madrugada no hay datos; de 6 a 11, la mañana.
-const guess = (c: Clock): Clock["mer"] => c.mer ?? (c.h >= 1 && c.h <= 5 ? "pm" : "24");
+// Sin a. m./p. m.: de 1 a 6 se asume la tarde, porque de madrugada no hay datos; de 7 a 11, la mañana.
+const guess = (c: Clock): Clock["mer"] => c.mer ?? (c.h >= 1 && c.h <= 6 ? "pm" : "24");
 
 export function parseDates(normalized: string): Parsed {
   const notes: string[] = [];
@@ -154,6 +155,7 @@ export function parseDates(normalized: string): Parsed {
   const assumed = (c: Clock) => {
     if (isVague(c)) notes.push(`Asumí ${guess(c) === "pm" ? "p. m." : "a. m."} porque no lo indicaste.`);
   };
+  sub(/(\d) (?:en|por) la (manana|madrugada|tarde|noche)\b/g, (_, d, part) => `${d} de la ${part}`);
   sub(new RegExp(`\\b(?:entre|de|desde)(?: las| la)? ${HOUR} (?:y|a|hasta)(?: las| la)? ${HOUR}(?! (?:incidentes|caidas|dias))`, "g"), (m, h1, m1, x1, p1, h2, m2, x2, p2) => {
     const a = readClock(h1, m1, x1, p1);
     const b = readClock(h2, m2, x2, p2);
@@ -162,8 +164,10 @@ export function parseDates(normalized: string): Parsed {
     let start = inMinutes(a, guess(a));
     if (!a.mer && b.mer) start = inMinutes(a, b.mer) < end ? inMinutes(a, b.mer) : inMinutes(a, "am");
     if (!b.mer && end <= start && b.h < 12) end = inMinutes(b, "pm");
+    // "de 6 a 12": solo cabe si empieza en la mañana.
+    if (end <= start && isVague(a)) start = inMinutes(a, "am");
     if (end <= start) return m;
-    if (!b.mer) assumed(a);
+    if (!b.mer && isVague(a)) notes.push(`Asumí ${start >= 720 ? "p. m." : "a. m."} porque no lo indicaste.`);
     out.time = { from: toTime(start), to: toTime(end) };
     return " horarangox ";
   });

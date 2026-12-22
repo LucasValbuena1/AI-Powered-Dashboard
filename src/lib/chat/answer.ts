@@ -45,11 +45,11 @@ export async function answerChat(req: ChatRequest): Promise<ChatResponse> {
     }
   }
 
-  const choice = await chooseWithLlm(req);
+  const choice = r.kind === "unknown" && r.offTopic ? null : await chooseWithLlm(req);
   const enforced = choice && enforceFilters(choice.tool, choice.args, asked);
   const run = choice && enforced && runTool(choice.tool, enforced.args);
   if (choice && enforced && run)
-    return { answer: [run.result.answer, withNotes([...enforced.notes, ...unappliedFilters(choice.tool, run.args, asked)])].filter(Boolean).join("\n"), engine: "llm", tool: choice.tool, args: run.args, explanation: `Un LLM eligió la función; las cifras salen del cálculo. ${run.result.explanation}`, range: run.result.range, suggestions: NEXT[choice.tool] };
+    return { answer: [run.result.answer, withNotes([...asked.notes, ...enforced.notes, ...unappliedFilters(choice.tool, run.args, asked)])].filter(Boolean).join("\n"), engine: "llm", tool: choice.tool, args: run.args, explanation: `Un LLM eligió la función; las cifras salen del cálculo. ${run.result.explanation}`, range: run.result.range, suggestions: NEXT[choice.tool] };
 
   return {
     answer: "No entendí la pregunta o está fuera de lo que cubren estos datos. Puedo ayudarte con valores, promedios, incidentes, comparaciones entre días, pronóstico y calidad de datos de tiendas visibles. Prueba con una de estas:",

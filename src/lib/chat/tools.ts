@@ -434,11 +434,51 @@ const runners: { [T in ToolName]: (args: Args<T>) => ToolResult } = {
   explain_metric: explainMetric,
 };
 
+/** Un rango que cubre todos los datos equivale al periodo completo: así el LLM y el motor local usan el mismo corte (09:00). */
+function normalizeFullRange(args: Record<string, unknown>) {
+  const { from, to, dailyFrom, dailyTo, ...rest } = args;
+  if (typeof from !== "string" || typeof to !== "string" || from > series[0].t || to < series[series.length - 1].t) return args;
+  const allDay = dailyFrom === "00:00" && dailyTo === "23:59";
+  return { ...rest, ...FULL_RANGE, ...(dailyFrom && dailyTo && !allDay ? { dailyFrom, dailyTo } : {}) };
+}
+
+/** Compara fin de semana con lunes a viernes. Solo días completos: el 11 de febrero termina a las 15:00. */
+export function weekendVsWeekdays(band?: { from: string; to?: string }): string {
+  const complete = days.filter((d) => d.complete).map((d) => d.date);
+  const side = (want: boolean) => {
+    const dates = complete.filter((d) => isWeekend(d) === want);
+    const start = band?.from ?? DAY_START;
+    const end = band ? (band.to ?? band.from) : "23:59";
+    const values = series.filter((p) => dates.includes(p.t.slice(0, 10)) && fmtTime(p.t) >= start && fmtTime(p.t) <= end).map((p) => p.v);
+    const names = dates.map((d) => String(Number(d.slice(8))));
+    return { avg: values.length ? mean(values) : null, names: `${names.slice(0, -1).join(", ")} y ${names.at(-1)} de febrero` };
+  };
+  const [end, week] = [side(true), side(false)];
+  if (end.avg === null || week.avg === null) return "No hay lecturas en esa franja para comparar el fin de semana con los días de lunes a viernes.";
+  const diff = (end.avg / week.avg - 1) * 100;
+  const when = band ? (band.to ? `entre ${band.from} y ${band.to}` : `a las ${band.from}`) : `desde las ${DAY_START}`;
+  return (
+    `En fin de semana (${end.names}) el promedio fue de ${fmtInt(end.avg)} tiendas visibles, ${fmtPct(Math.abs(diff))} ${diff < 0 ? "menos" : "más"} que de lunes a viernes (${week.names}), con ${fmtInt(week.avg)}. ` +
+    `Solo cuenta días completos, ${when}. Son pocos días y los datos no indican la causa.`
+  );
+}
+
+/** Índice más alto y más bajo por día completo. Nombra los empates. */
+export function indexExtremes() {
+  const complete = days.filter((d) => d.complete);
+  const show = (value: number) => {
+    const names = complete.filter((d) => d.availabilityIdx === value).map((d) => `el ${fmtDate(d.date)}`);
+    return `${names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names.at(-1)}` : names[0]} (${fmtPct(value)})`;
+  };
+  const values = complete.map((d) => d.availabilityIdx);
+  return { high: show(Math.max(...values)), low: show(Math.min(...values)) };
+}
+
 /** Valida los argumentos y ejecuta. Devuelve null si los argumentos no cumplen el esquema. */
 export function runTool(tool: ToolName, rawArgs: unknown): { args: Record<string, unknown>; result: ToolResult } | null {
   const parsed = schemas[tool].safeParse(rawArgs);
   if (!parsed.success) return null;
-  const args = parsed.data as Record<string, unknown>;
+  const args = normalizeFullRange(parsed.data as Record<string, unknown>);
   const { from, to } = args;
   if (typeof from === "string" && typeof to === "string" && from > to) return null;
   return { args, result: (runners[tool] as (a: unknown) => ToolResult)(args) };

@@ -362,6 +362,90 @@ describe("preguntas sobre el futuro", () => {
   });
 });
 
+describe("respuestas sobre los límites de los datos", () => {
+  const realFetch = global.fetch;
+  const llm = jest.fn();
+  beforeEach(() => {
+    process.env.GROQ_API_KEY = "test";
+    global.fetch = llm.mockReset().mockRejectedValue(new Error("offline"));
+  });
+  afterEach(() => {
+    delete process.env.GROQ_API_KEY;
+    global.fetch = realFetch;
+  });
+  const ask = async (message: string) => answerChat({ message });
+
+  test.each(["promedio", "minimo", "maximo", "todos"])("1. el periodo completo da lo mismo por el LLM y en local: %s", async (stat) => {
+    const local = runTool("get_stats", { ...whole(1, 11), stat })!;
+    const args = JSON.stringify({ from: series[0].t, to: last, stat });
+    llm.mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name: "get_stats", arguments: args } }] } }] })));
+    const res = await ask(`xkcd zutano perencejo ${stat}x`);
+    expect(res.engine).toBe("llm");
+    expect(res.answer).toBe(local.result.answer);
+    expect(res.args).toEqual(local.args);
+  });
+  test("1. y en local es el promedio desde las 09:00", async () => {
+    const pool = series.filter((p) => p.t.slice(11) >= "09:00");
+    expect((await ask("promedio de tiendas visibles de todo el periodo")).answer).toContain(fmtInt(pool.reduce((s, p) => s + p.v, 0) / pool.length));
+  });
+  test.each(["¿cuántas tiendas están apagadas?", "cuantas tiendas estan cerradas", "¿cuántas tiendas offline hay?"])("2. %s", async (message) => {
+    expect(await ask(message)).toMatchObject({ tool: null, answer: "Los datos solo cuentan tiendas visibles; no dicen cuántas están apagadas." });
+  });
+  test.each(["¿de qué fecha son los datos?", "¿desde cuándo hay datos?", "¿hasta qué fecha hay datos?"])("3. %s", async (message) => {
+    expect(await ask(message)).toMatchObject({ tool: null, answer: "Del 1 de febrero de 2026 a las 06:11 al 11 de febrero de 2026 a las 15:00." });
+  });
+  test.each(["¿a qué hora abren las tiendas?", "¿a qué hora cierran las tiendas?"])("4. %s", async (message) => {
+    const res = await ask(message);
+    expect(res.tool).toBeNull();
+    expect(res.answer).toContain("no traen horarios");
+    expect(res.answer).toContain("sube y baja el total");
+  });
+  test.each(["los fines de semana hay menos tiendas", "¿el finde hay menos tiendas que entre semana?", "compara el fin de semana con lunes a viernes"])("5. %s", async (message) => {
+    const avg = (dates: number[]) => {
+      const v = series.filter((p) => dates.map(day).includes(p.t.slice(0, 10)) && p.t.slice(11) >= "09:00").map((p) => p.v);
+      return fmtInt(v.reduce((s, x) => s + x, 0) / v.length);
+    };
+    const res = await ask(message);
+    expect(res.answer).toContain(avg([1, 7, 8]));
+    expect(res.answer).toContain(avg([2, 3, 4, 5, 6, 9, 10]));
+  });
+  test("5. preguntar por el día o la hora del finde sigue usando su función", async () => {
+    expect((await ask("¿a qué hora hay más tiendas el fin de semana?")).tool).toBe("get_hourly_pattern");
+    expect((await ask("¿cuál fue el día con menos tiendas del finde?")).tool).toBe("get_summary");
+  });
+  test.each(["¿qué hago si se caen?", "que hacer si hay una caida"])("6. %s", async (message) => {
+    const res = await ask(message);
+    expect(res.tool).toBeNull();
+    expect(res.answer).toContain("no indican qué hacer ni cuál es la causa");
+    expect(res.suggestions).toContain("¿Cuál fue el peor incidente?");
+  });
+  test("7. ¿estamos mejorando o empeorando?", async () => {
+    const res = await ask("¿estamos mejorando o empeorando?");
+    const idx = days.filter((d) => d.complete).map((d) => d.availabilityIdx);
+    expect(res.answer).toContain("11 días no alcanzan para afirmar una tendencia");
+    for (const v of [Math.max(...idx), Math.min(...idx)]) expect(res.answer).toContain(`(${v.toFixed(1).replace(".", ",")} %)`);
+  });
+  test.each([["ayer a la 4", "16:00"], ["¿cuántas tiendas había ayer a las 6?", "18:00"]])("8. sin a. m. ni p. m.: %s", async (message, time) => {
+    const res = await ask(message);
+    expect(res.args).toEqual({ at: `${day(10)}T${time}` });
+    expect(res.answer).toContain("Asumí p. m.");
+  });
+  test.each([["ayer a las 4 a. m.", "04:00"], ["ayer a las 4 de la mañana", "04:00"], ["ayer a las 4 en la mañana", "04:00"], ["ayer a las 04:00", "04:00"], ["ayer a las 6 am", "06:00"]])("8. se respeta: %s", async (message, time) => {
+    const res = await ask(message);
+    expect(res.args).toEqual({ at: `${day(10)}T${time}` });
+    expect(res.answer).not.toContain("Asumí");
+  });
+  test.each(["gracias", "¡Muchas gracias!"])("9. %s", async (message) => {
+    expect((await ask(message)).answer).toBe("Con gusto.");
+  });
+  test.each(["¿va a llover mañana?", "¿cómo estará el clima mañana?", "¿quién gana el partido mañana?", "¿cuál es el pronóstico del clima?"])("9. fuera de tema: %s", async (message) => {
+    const res = await ask(message);
+    expect(res).toMatchObject({ engine: "fallback", tool: null });
+    expect(res.answer).toMatch(/^No entendí la pregunta o está fuera/);
+    expect(llm).not.toHaveBeenCalled();
+  });
+});
+
 describe("filtros que no se pueden aplicar", () => {
   test.each([["compara el 9 y el 10 de febrero a las 3 pm", "hora"], ["completitud de los datos del 8 de febrero", "fecha"]])("%s", async (message, filter) => {
     expect((await answerChat({ message })).answer).toContain(`No pude aplicar el filtro de ${filter}`);

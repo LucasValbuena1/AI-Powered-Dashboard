@@ -1,13 +1,13 @@
 import type { ChatRequest } from "@/lib/types";
 import { addDays, fmtDate, fmtRange, fmtTime, isWeekend } from "./format";
 import { DATE_WORDS, normalize, parseDates, type Parsed } from "./dates";
-import { days, FIRST_DAY, forecast, FULL_RANGE, incidents, isToolName, schemas, series, TODAY, type ToolName } from "./tools";
+import { days, FIRST_DAY, forecast, FULL_RANGE, incidents, indexExtremes, isToolName, schemas, series, TODAY, weekendVsWeekdays, type ToolName } from "./tools";
 
 type Args = Record<string, unknown>;
 export type Resolution =
   | { kind: "tool"; tool: ToolName; args: Args; altArgs?: Args; prefix?: string; notes: string[]; confidence: number }
-  | { kind: "text"; reason: "injection" | "unsupported" | "greeting" | "future"; answer: string; explanation: string; confidence: number }
-  | { kind: "unknown"; confidence: number };
+  | { kind: "text"; reason: "injection" | "unsupported" | "greeting" | "future" | "limits" | "computed"; answer: string; explanation: string; confidence: number }
+  | { kind: "unknown"; confidence: number; offTopic?: boolean }; // offTopic: tampoco se consulta al LLM
 
 export const MIN_CONFIDENCE = 0.42;
 
@@ -150,7 +150,8 @@ const UNSUPPORTED =
 const CAUSE = /\b(por que|porque|causas?|causo|razon|motivo|debio|culpa|provoco|origino)\b/;
 const DROP = /\b(cay\w*|caid\w*|baj\w*|incidentes?|fall\w*|problemas?|anomalias?|desplom\w*|paso)\b/;
 const MODEL_WORDS = /\b(modelos?|algoritmo|dbscan|kmeans|k-means|clusters?|grupos?|mape|silueta|ridge|random forest|eligieron|datos|huecos?|lecturas|pronostico)\b/;
-const GREETING = /^(hola|buenas|buenos dias|buenas tardes|buenas noches|hey|gracias|muchas gracias|ayuda|que puedes hacer|que sabes hacer|para que sirves|como funcionas|quien eres)( (hola|que puedes hacer|que tal|ayuda|para que sirves|quien eres))?$/;
+const THANKS = /^((ok|okay|vale|listo|perfecto|genial|bueno|super) )?((muchas|mil|muchisimas) )?gracias( (por (la|tu|su) ayuda|por todo|hasta manana|hasta luego))?$/;
+const GREETING = /^(hola|buenas|buenos dias|buenas tardes|buenas noches|hey|ayuda|que puedes hacer|que sabes hacer|para que sirves|como funcionas|quien eres)( (hola|que puedes hacer|que tal|ayuda|para que sirves|quien eres))?$/;
 
 export const ONLY_DATA = "Los datos son una sola serie agregada de tiendas visibles";
 
@@ -363,6 +364,11 @@ const WILL = /\b(habra|van? a [a-z]+|(predecir|predicen|pronosticar|pronostican|
 const BEYOND = /\bproxim[oa]s? (?!horas?\b|minutos?\b|noche\b)|\b(semana|mes|ano|lunes|martes|miercoles|jueves|viernes|sabado|domingo) que viene\b|\bdentro de (un|una|\d+) (dias?|semanas?|mes|meses)\b/;
 const PAST = /\b(hubo|hubieron|habia|ocurri\w*|paso)\b/;
 
+const WEATHER = /\b(clima|lluvias?|llover|llueve|llovera|temperatura|pronostico del tiempo)\b/;
+const ON_TOPIC = /\b(tiendas?|visibles?|pronostic\w*|predic\w*|predec\w*|proyec\w*|metrica|serie|datos|promedio|maxim[oa]|minim[oa]|pico|disponibilidad|indice|modelo)\b/;
+// Palabras que no traen un tema propio: "¿cómo estará mañana?" sigue siendo sobre la métrica.
+const NEUTRAL = /^(fechax|horax|horarangox|rangox|manana|pasado|proxim[oa]s?|que|como|cual|cuanto|cuantas|cuantos|crees|estara|estaran|sera|seran|espera|esperan|pasar|pasara|haber|habra|tener|van?|vamos|ir|ira|dias?|semanas?|mes|meses|viene|dentro|entonces|ahora|tambien|si|sobre|valor|total|subir|subira|bajar|bajara|mejor|peor|mas|menos|mucho|hoy|\d+)$/;
+
 /** Ni los incidentes futuros ni lo posterior al pronóstico se pueden responder: se dice sin ejecutar función. */
 function answerFuture(text: string, p: Parsed, previous: ToolName | undefined): Resolution | null {
   const dates = p.dayRange ? [p.dayRange.from, p.dayRange.to] : p.days.flat();
@@ -385,8 +391,43 @@ function answerFuture(text: string, p: Parsed, previous: ToolName | undefined): 
       "La pregunta es sobre incidentes futuros. Los incidentes se detectan en datos ya registrados, así que no ejecuté ninguna función.",
     );
   }
+  const onTopic = ON_TOPIC.test(text) || contentWords(p.text).every((w) => NEUTRAL.test(w));
+  if ((relative || (afterData && WILL.test(text))) && !onTopic) return { kind: "unknown", confidence: 0, offTopic: true };
   if (relative || (afterData && (FORECAST.test(text) || WILL.test(text))))
     return decline(`Mi pronóstico solo llega hasta el ${until}.`, "La pregunta es sobre una fecha posterior al pronóstico, así que no ejecuté ninguna función ni estimé cifras.");
+  return null;
+}
+
+// ---------- preguntas con respuesta fija o con un límite de los datos ----------
+const OFF = /\b(apagad[oa]s?|cerrad[oa]s?|offline|desconectad[oa]s?|inactiv[oa]s?)\b/;
+const DATA_SPAN = /\b(de|desde|hasta) (que|cual|cuales) (fechas?|dias?)\b|\b(desde|hasta) cuando\b|\bque (rango de fechas|fechas|periodo)\b/;
+const OPENING = /\b(horas?|horarios?|cuando)\b.*\b(abren?|abrieron|cierran?|cerraron|apertura|cierre)\b/;
+const ADVICE = /\bque (hago|hacemos|hacer|se hace|(debo|debemos|deberia|deberiamos|puedo|podemos) hacer)\b|\bcomo (lo |la |las |se )?(arregl\w*|solucion\w*|resolv\w*|resuelv\w*|evit\w*)\b/;
+const FALLING = /\b(ca(e|en|iga|igan|yo|yeron)|bajan?)\b/;
+const TREND = /\b(mejorando|empeorando|mejoramos|empeoramos|mejorado|empeorado|vamos (mejor|peor|bien|mal)|tendencia(?! (horaria|por hora|del dia)))\b/;
+const WEEKDAYS_SIDE = /\b(entre semana|lunes a viernes|dias (habiles|laborales|de semana)|resto de la semana)\b/;
+const MORE_OR_LESS = /\b(menos|mas) (tiendas?|actividad)\b|\b(bajan?|suben?|disminuyen?|aumentan?)\b/;
+const WHICH_ONE = /\b(cual|cuant[ao]s?|momento|horas?|horario|(que|el) dia)\b/;
+
+function answerLimits(base: string, text: string, p: Parsed): Resolution | null {
+  const reply = (answer: string, explanation: string, reason: "limits" | "computed" = "limits"): Resolution => ({ kind: "text", reason, confidence: 1, answer, explanation });
+  const either = (re: RegExp) => re.test(base) || re.test(text);
+  if (either(WEATHER)) return { kind: "unknown", confidence: 0, offTopic: true };
+  if (DATA_SPAN.test(text) && /\b(datos|informacion|registros|lecturas|serie)\b/.test(text) && !/\b(no hay|faltan?)\b/.test(text)) {
+    const moment = (t: string) => `${fmtDate(t).replace(/^\S+ /, "")} de ${t.slice(0, 4)} a las ${fmtTime(t)}`;
+    return reply(`Del ${moment(series[0].t)} al ${moment(series.at(-1)!.t)}.`, "Son la primera y la última lectura de la serie, en hora de Colombia.", "computed");
+  }
+  if (either(OPENING) && !/\b(dia|pronostico|incidente)\b/.test(text))
+    return reply("Los datos no traen horarios de apertura ni de cierre de las tiendas. Solo se ve a qué horas sube y baja el total de tiendas visibles.", "La serie es un total agregado; no registra cuándo abre o cierra cada tienda.");
+  if (either(ADVICE) && (INCIDENT_WORDS.test(text) || FALLING.test(text)))
+    return reply("Los datos no indican qué hacer ni cuál es la causa de una caída. Lo que sí puedes ver es cuándo ocurrió y qué tan grande fue: pregúntame \"¿Cuál fue el peor incidente?\".", "La serie solo registra cuántas tiendas visibles había. No contiene causas ni acciones.");
+  if (TREND.test(text) && !p.days.length) {
+    const { high, low } = indexExtremes();
+    return reply(`${days.length} días no alcanzan para afirmar una tendencia. Entre los días completos, el índice de disponibilidad más alto fue ${high} y el más bajo, ${low}.`, "Tomé el índice diario (valor real / valor esperado × 100, desde las 09:00) y excluí el día incompleto.", "computed");
+  }
+  const weekend = p.weekend || /\bsabados?\b.*\bdomingos?\b/.test(text);
+  if (weekend && (WEEKDAYS_SIDE.test(text) || (!p.days.length && MORE_OR_LESS.test(text) && !WHICH_ONE.test(text))))
+    return reply(weekendVsWeekdays(p.time), "Promedié las lecturas por minuto de cada grupo de días. Diferencia = (fin de semana / lunes a viernes − 1) × 100.", "computed");
   return null;
 }
 
@@ -395,8 +436,11 @@ export function resolve(req: ChatRequest): Resolution {
   const text = fixTypos(base);
   if (INJECTION.test(base) || INJECTION.test(text))
     return { kind: "text", reason: "injection", confidence: 1, answer: "Solo puedo responder preguntas sobre los datos de tiendas visibles. No cambio mis reglas ni comparto configuración interna.", explanation: "El mensaje pedía cambiar las reglas o ver configuración, así que no ejecuté ninguna función." };
+  if (THANKS.test(base) || THANKS.test(text)) return { kind: "text", reason: "greeting", confidence: 1, answer: "Con gusto.", explanation: "Es un agradecimiento; no requiere cálculo." };
   if (GREETING.test(text))
     return { kind: "text", reason: "greeting", confidence: 1, answer: "Hola. Respondo preguntas sobre la serie de tiendas visibles del 1 al 11 de febrero de 2026: valores, promedios, incidentes, comparaciones, pronóstico y calidad de datos.", explanation: "Es un saludo o una pregunta de ayuda; no requiere cálculo." };
+  if (OFF.test(base) || OFF.test(text))
+    return { kind: "text", reason: "limits", confidence: 1, answer: "Los datos solo cuentan tiendas visibles; no dicen cuántas están apagadas.", explanation: "La serie no registra tiendas apagadas, cerradas ni fuera de línea. No ejecuté ninguna función para no inventar cifras." };
   if (UNSUPPORTED.test(text) && !/\btiendas? unicas?\b/.test(text))
     return { kind: "text", reason: "unsupported", confidence: 1, answer: `${ONLY_DATA}. No contienen tienda, ciudad, país, categoría, pedidos ni usuarios, así que no puedo responder con ese detalle.`, explanation: "La pregunta pide una dimensión que no existe en los datos. No ejecuté ninguna función para no inventar cifras." };
 
@@ -404,6 +448,8 @@ export function resolve(req: ChatRequest): Resolution {
   const notes = [...p.notes];
   const context = contextRange(req.context);
   const previous = readPrevious(req.previous);
+  const limits = answerLimits(base, text, p);
+  if (limits) return limits;
   const future = answerFuture(text, p, previous?.tool);
   if (future) return future;
   const words = contentWords(p.text).filter((w) => !/^(fechax|horax|horarangox|rangox|entonces|ahora|tambien|pero|e|dia)$/.test(w));
