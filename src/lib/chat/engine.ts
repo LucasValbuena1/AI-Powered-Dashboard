@@ -1,12 +1,12 @@
 import type { ChatRequest } from "@/lib/types";
 import { addDays, fmtDate, fmtRange, fmtTime, isWeekend } from "./format";
 import { DATE_WORDS, normalize, parseDates, type Parsed } from "./dates";
-import { days, FULL_RANGE, isToolName, schemas, series, TODAY, type ToolName } from "./tools";
+import { days, FIRST_DAY, forecast, FULL_RANGE, incidents, isToolName, schemas, series, TODAY, type ToolName } from "./tools";
 
 type Args = Record<string, unknown>;
 export type Resolution =
   | { kind: "tool"; tool: ToolName; args: Args; altArgs?: Args; prefix?: string; notes: string[]; confidence: number }
-  | { kind: "text"; reason: "injection" | "unsupported" | "greeting"; answer: string; explanation: string; confidence: number }
+  | { kind: "text"; reason: "injection" | "unsupported" | "greeting" | "future"; answer: string; explanation: string; confidence: number }
   | { kind: "unknown"; confidence: number };
 
 export const MIN_CONFIDENCE = 0.42;
@@ -356,6 +356,40 @@ function readPrevious(previous: ChatRequest["previous"]) {
   return parsed.success ? { tool: previous.tool, args: parsed.data as Args } : null;
 }
 
+// ---------- preguntas sobre el futuro ----------
+const INCIDENT_WORDS = /\b(incidentes?|caidas?|caer\w*|anomalias?|problemas?|fallas|fallos|fallar\w*|desplom\w*)\b/;
+const WILL = /\b(habra|van? a [a-z]+|(predecir|predicen|pronosticar|pronostican|anticipar|prever) .*(incidentes?|caidas?|anomalias?|fallas))\b/;
+// "próximas horas" no cuenta: el pronóstico sí cubre el resto del 11 de febrero.
+const BEYOND = /\bproxim[oa]s? (?!horas?\b|minutos?\b|noche\b)|\b(semana|mes|ano|lunes|martes|miercoles|jueves|viernes|sabado|domingo) que viene\b|\bdentro de (un|una|\d+) (dias?|semanas?|mes|meses)\b/;
+const PAST = /\b(hubo|hubieron|habia|ocurri\w*|paso)\b/;
+
+/** Ni los incidentes futuros ni lo posterior al pronóstico se pueden responder: se dice sin ejecutar función. */
+function answerFuture(text: string, p: Parsed, previous: ToolName | undefined): Resolution | null {
+  const dates = p.dayRange ? [p.dayRange.from, p.dayRange.to] : p.days.flat();
+  const tomorrow = addDays(TODAY, 1);
+  // "de mañana" sin otra fecha es el día siguiente; "en la mañana" es una franja y no llega aquí como fecha.
+  const saysTomorrow = (dates.includes(tomorrow) && /\bmanana\b/.test(text)) || (!dates.length && /\bde manana\b/.test(text));
+  const relative = saysTomorrow || BEYOND.test(text);
+  const afterData = dates.some((d) => d > TODAY);
+  const onlyPast = dates.length > 0 && dates.every((d) => d < TODAY);
+
+  const last = forecast.at(-1)!.t;
+  const until = `${fmtDate(last).replace(/^\S+ /, "")} a las ${fmtTime(last)}`;
+  const decline = (answer: string, explanation: string): Resolution => ({ kind: "text", reason: "future", confidence: 1, answer, explanation });
+
+  const aboutIncidents = INCIDENT_WORDS.test(text) || (p.text.split(" ").length <= 3 && (previous === "list_incidents" || previous === "explain_incident"));
+  if (aboutIncidents && (relative || (WILL.test(text) && !onlyPast) || (afterData && !PAST.test(text)))) {
+    const count = `${incidents.length} ${incidents.length === 1 ? "incidente" : "incidentes"}`;
+    return decline(
+      `No puedo predecir incidentes. Solo pronostico cuántas tiendas visibles habrá hasta el ${until}. Entre el ${Number(FIRST_DAY.slice(8))} y el ${fmtDate(TODAY).replace(/^\S+ /, "")} hubo ${count}.`,
+      "La pregunta es sobre incidentes futuros. Los incidentes se detectan en datos ya registrados, así que no ejecuté ninguna función.",
+    );
+  }
+  if (relative || (afterData && (FORECAST.test(text) || WILL.test(text))))
+    return decline(`Mi pronóstico solo llega hasta el ${until}.`, "La pregunta es sobre una fecha posterior al pronóstico, así que no ejecuté ninguna función ni estimé cifras.");
+  return null;
+}
+
 export function resolve(req: ChatRequest): Resolution {
   const base = normalize(req.message);
   const text = fixTypos(base);
@@ -370,6 +404,8 @@ export function resolve(req: ChatRequest): Resolution {
   const notes = [...p.notes];
   const context = contextRange(req.context);
   const previous = readPrevious(req.previous);
+  const future = answerFuture(text, p, previous?.tool);
+  if (future) return future;
   const words = contentWords(p.text).filter((w) => !/^(fechax|horax|horarangox|rangox|entonces|ahora|tambien|pero|e|dia)$/.test(w));
   const hasSlots = p.days.length > 0 || !!p.dayRange || !!p.time || p.shift !== 0;
   const isFollowUp = !!previous && (/^(y|e|pero|entonces|tambien|ahora) /.test(p.text) || p.shift !== 0 || words.length === 0);

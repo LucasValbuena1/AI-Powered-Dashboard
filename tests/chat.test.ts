@@ -317,6 +317,51 @@ describe("fin de semana", () => {
   });
 });
 
+describe("preguntas sobre el futuro", () => {
+  const realFetch = global.fetch;
+  beforeEach(() => {
+    process.env.GROQ_API_KEY = "test";
+    global.fetch = jest.fn();
+  });
+  afterEach(() => {
+    delete process.env.GROQ_API_KEY;
+    global.fetch = realFetch;
+  });
+  test.each([
+    "¿Crees que mañana va a haber incidentes?", "¿habrá caídas mañana?", "¿habrá incidentes en los próximos días?", "¿va a haber caídas hoy en la noche?",
+    "incidentes de mañana", "¿se va a caer mañana en la mañana?", "¿puedes predecir incidentes?", "¿habrá incidentes la próxima semana?",
+  ])("incidentes: %s", async (message) => {
+    const res = await answerChat({ message });
+    expect(res).toMatchObject({ tool: null, engine: "local" });
+    expect(res.answer).toBe(`No puedo predecir incidentes. Solo pronostico cuántas tiendas visibles habrá hasta el 11 de febrero a las 23:55. Entre el 1 y el 11 de febrero hubo ${incidents.length} incidentes.`);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+  test.each([
+    "¿Cuál es el pronóstico para mañana?", "pronóstico de mañana", "¿cuántas tiendas habrá el 12 de febrero?", "¿cuántas tiendas habrá mañana a las 3 pm?",
+    "¿cuántas tiendas habrá pasado mañana?", "pronóstico de marzo", "¿qué se espera para los próximos 3 días?", "¿cómo estará mañana por la mañana?",
+  ])("después del pronóstico: %s", async (message) => {
+    const res = await answerChat({ message });
+    expect(res).toMatchObject({ tool: null, engine: "local", answer: "Mi pronóstico solo llega hasta el 11 de febrero a las 23:55." });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+  test.each([
+    ["promedio en la mañana del 9 de febrero", "get_stats", { from: `${day(9)}T06:00`, to: `${day(9)}T11:59` }],
+    ["promedio de ayer en la mañana", "get_stats", { from: `${day(10)}T06:00`, to: `${day(10)}T11:59` }],
+    ["promedio de tiendas por la mañana", "get_stats", { dailyFrom: "06:00", dailyTo: "11:59" }],
+    ["¿hubo incidentes ayer en la mañana?", "list_incidents", { from: `${day(10)}T06:00`, to: `${day(10)}T11:59` }],
+    ["¿cuántas tiendas había ayer a las 10 de la mañana?", "get_value_at", { at: `${day(10)}T10:00` }],
+    ["¿Qué va a pasar en las próximas horas?", "get_forecast", {}],
+  ])("sigue igual: %s", async (message, tool, args) => {
+    const res = await answerChat({ message });
+    expect(res.tool).toBe(tool);
+    expect(res.args).toMatchObject(args);
+  });
+  test("seguimiento: ¿y mañana?", async () => {
+    expect((await answerChat({ message: "¿y mañana?", previous: { tool: "list_incidents", args: whole(10) } })).answer).toContain("No puedo predecir incidentes");
+    expect((await answerChat({ message: "¿y mañana?", previous: { tool: "get_forecast", args: {} } })).answer).toContain("Mi pronóstico solo llega");
+  });
+});
+
 describe("filtros que no se pueden aplicar", () => {
   test.each([["compara el 9 y el 10 de febrero a las 3 pm", "hora"], ["completitud de los datos del 8 de febrero", "fecha"]])("%s", async (message, filter) => {
     expect((await answerChat({ message })).answer).toContain(`No pude aplicar el filtro de ${filter}`);
