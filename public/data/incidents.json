@@ -1,0 +1,20 @@
+[
+  {
+    "id": "inc-1",
+    "start": "2026-02-10T14:00",
+    "end": "2026-02-10T14:30",
+    "durationMin": 30,
+    "minRatio": 0.55,
+    "deficitPct": 45,
+    "severity": "alta"
+  },
+  {
+    "id": "inc-2",
+    "start": "2026-02-09T20:00",
+    "end": "2026-02-09T20:10",
+    "durationMin": 10,
+    "minRatio": 0.82,
+    "deficitPct": 18,
+    "severity": "baja"
+  }
+]

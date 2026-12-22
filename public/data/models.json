@@ -1,0 +1,65 @@
+{
+  "anomaly": {
+    "description": "Mock: ratio real/esperado bajo el umbral durante varios minutos.",
+    "threshold": 0.85,
+    "minMinutes": 5
+  },
+  "forecast": {
+    "chosen": "Polinomial",
+    "reason": "Mock.",
+    "candidates": [
+      {
+        "name": "Polinomial",
+        "mape": 8.1,
+        "mapeNoIncident": 6.2,
+        "mae": 250000,
+        "rmse": 330000
+      },
+      {
+        "name": "Ridge",
+        "mape": 7.4,
+        "mapeNoIncident": 5.9,
+        "mae": 230000,
+        "rmse": 310000
+      }
+    ],
+    "folds": [
+      {
+        "date": "2026-02-10",
+        "candidate": "Polinomial",
+        "mape": 8.5
+      }
+    ]
+  },
+  "anomalyCheck": {
+    "method": "DBSCAN",
+    "eps": 0.3,
+    "minSamples": 5,
+    "noisePct": 3.2,
+    "agreement": "Mock: coincide en 1 de 2 incidentes."
+  },
+  "clusters": {
+    "k": 2,
+    "silhouette": 0.5,
+    "labels": [
+      "Día normal",
+      "Día bajo"
+    ],
+    "profiles": [
+      {
+        "hour": 9,
+        "values": [
+          3000000,
+          2500000
+        ]
+      },
+      {
+        "hour": 15,
+        "values": [
+          5000000,
+          4000000
+        ]
+      }
+    ]
+  }
+}

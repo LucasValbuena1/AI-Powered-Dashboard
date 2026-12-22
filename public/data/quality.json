@@ -1,0 +1,51 @@
+{
+  "dimensions": [
+    {
+      "dimension": "completitud",
+      "score": 80,
+      "check": "Minutos con dato / minutos esperados",
+      "finding": "Mock: huecos nocturnos.",
+      "action": "Marcar como sin datos."
+    },
+    {
+      "dimension": "unicidad",
+      "score": 97,
+      "check": "Instantes únicos / lecturas",
+      "finding": "Mock: solapes entre archivos.",
+      "action": "Deduplicar."
+    },
+    {
+      "dimension": "consistencia",
+      "score": 100,
+      "check": "Conflictos entre solapes",
+      "finding": "Mock: 0 conflictos.",
+      "action": "Ninguna."
+    },
+    {
+      "dimension": "validez",
+      "score": 100,
+      "check": "Valores en rango",
+      "finding": "Mock: sin negativos.",
+      "action": "Ninguna."
+    }
+  ],
+  "files": 201,
+  "duplicateFiles": 4,
+  "rawReadings": 69128,
+  "uniqueReadings": 67141,
+  "conflicts": 0,
+  "gaps": [
+    {
+      "start": "2026-02-10T00:06",
+      "end": "2026-02-10T06:11",
+      "minutes": 365,
+      "kind": "nocturno"
+    },
+    {
+      "start": "2026-02-08T19:00",
+      "end": "2026-02-08T20:00",
+      "minutes": 60,
+      "kind": "inesperado"
+    }
+  ]
+}

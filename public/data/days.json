@@ -1,0 +1,41 @@
+[
+  {
+    "date": "2026-02-09",
+    "weekday": "lunes",
+    "complete": true,
+    "avg": 4200000,
+    "max": 5500000,
+    "maxAt": "2026-02-09T15:00",
+    "min": 3100000,
+    "minAt": "2026-02-09T09:00",
+    "availabilityIdx": 99.2,
+    "coveragePct": 75,
+    "cluster": 0
+  },
+  {
+    "date": "2026-02-10",
+    "weekday": "martes",
+    "complete": true,
+    "avg": 4100000,
+    "max": 5500000,
+    "maxAt": "2026-02-10T15:00",
+    "min": 3100000,
+    "minAt": "2026-02-10T09:00",
+    "availabilityIdx": 96.5,
+    "coveragePct": 75,
+    "cluster": 1
+  },
+  {
+    "date": "2026-02-11",
+    "weekday": "miércoles",
+    "complete": false,
+    "avg": 4000000,
+    "max": 5500000,
+    "maxAt": "2026-02-11T15:00",
+    "min": 3100000,
+    "minAt": "2026-02-11T09:00",
+    "availabilityIdx": 98.8,
+    "coveragePct": 40,
+    "cluster": null
+  }
+]
